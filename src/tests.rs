@@ -1623,6 +1623,7 @@ async fn every_rendition_has_a_route() {
 ///
 /// `alpha` earns its place on a photo in its `favs/` rather than its own, so
 /// a version that read only each folder's direct images would put it last.
+/// That `favs/` is folded into `alpha` rather than listed as a folder.
 #[tokio::test]
 async fn all_reads_newest_year_first_then_most_recently_published_roll() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1665,7 +1666,6 @@ async fn all_reads_newest_year_first_then_most_recently_published_roll() {
             "2026",
             "2026/gamma",
             "2026/alpha",
-            "2026/alpha/favs",
             "2026/beta",
             "2025",
             "2025/older",
@@ -3237,8 +3237,8 @@ async fn rolls_cannot_be_used_to_walk_the_tree() {
     }
 }
 
-/// `/all` links each folder heading to its roll, and a `favs/` heading to the
-/// roll it leads rather than to a URL that only redirects.
+/// `/all` links each folder heading to its roll, and never to a `favs/`
+/// folder, which only redirects.
 #[tokio::test]
 async fn all_links_each_folder_to_its_roll() {
     let f = fixture();
@@ -3246,6 +3246,18 @@ async fn all_links_each_folder_to_its_roll() {
     assert!(html.contains(r#"href="/roll/2024""#));
     assert!(html.contains(r#"href="/roll/portfolio""#));
     assert!(!html.contains(r#"href="/roll/2024/favs""#));
+}
+
+/// On `/all`, as on `/recent`, a `favs/` folder is no section or tree row of
+/// its own: its photos lead the roll, with a rule before the rest.
+#[tokio::test]
+async fn all_folds_favs_into_the_front_of_the_roll() {
+    let f = fixture();
+    let html = body_string(get(&f.router, "/all").await).await;
+    assert!(!html.contains(r#"data-path="2024/favs""#), "favs is still listed as a folder");
+    let fav = html.find("favs/pick.jpg").expect("favorite is missing");
+    let rule = html.find("fav-divider").expect("no rule after the favorites");
+    assert!(fav < rule, "the favorite should lead the roll");
 }
 
 /// Every roll is in the sitemap; a `favs/` folder that only redirects is not.

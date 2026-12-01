@@ -60,9 +60,18 @@
     return ancestor === '' || path.startsWith(ancestor + '/');
   }
 
+  const sectionByPath = new Map(sections.map((sec) => [sec.dataset.path, sec]));
+
+  // A folder the favorites filter has hidden has no heading left to unfold it
+  // by, so its folded state must not keep the favs grid beneath it hidden.
+  function favsHidden(path) {
+    const sec = sectionByPath.get(path);
+    return !!sec && sec.classList.contains('favs-hidden');
+  }
+
   function ancestorClosed(path) {
     for (const p of paths) {
-      if (isUnder(path, p) && isClosed(p)) return true;
+      if (isUnder(path, p) && isClosed(p) && !favsHidden(p)) return true;
     }
     return false;
   }
@@ -108,10 +117,18 @@
 
   // ---- Tree -----------------------------------------------------------------
 
-  function markActive(path) {
+  function markActive(active) {
     for (const node of treeNodes) {
-      node.classList.toggle('active', node.dataset.path === path);
+      node.classList.toggle('active', node === active);
     }
+  }
+
+  // The tree row for a section. Matched on the row's target rather than its
+  // path because the favorites filter points a roll's row at its favs grid;
+  // the first match is the outermost row, which is the visible one then.
+  function nodeFor(sec) {
+    return treeNodes.find((n) => n.dataset.target === sec.id)
+      || treeNodes.find((n) => n.dataset.path === sec.dataset.path);
   }
 
   // Bring the active row into the sidebar's own scrollport without moving the
@@ -144,16 +161,18 @@
     if (!link) continue;
     link.addEventListener('click', (e) => {
       e.preventDefault();
-      const path = node.dataset.path;
-      // Open the folder and everything above it, or the section we are about
-      // to scroll to would still be hidden by a collapsed ancestor.
+      const target = document.getElementById(node.dataset.target);
+      // Open the target and everything above it, or the section we are about
+      // to scroll to would still be hidden by a collapsed ancestor. The target
+      // can sit below the row's own folder (a roll's favs grid, while the
+      // favorites filter is on), so go by its path.
+      const path = target ? target.dataset.path : node.dataset.path;
       for (const p of paths) {
         if (p === path || isUnder(path, p)) state[p] = 'open';
       }
       persist();
       apply();
-      markActive(path);
-      const target = document.getElementById(node.dataset.target);
+      markActive(node);
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   }
@@ -217,14 +236,16 @@
       }
       for (const sec of sections) {
         if (!visible.has(sec)) continue;
-        markActive(sec.dataset.path);
-        const node = treeNodes.find((n) => n.dataset.path === sec.dataset.path);
+        const node = nodeFor(sec);
+        markActive(node);
         if (node) revealRow(node);
         break;
       }
     }, { rootMargin: '-8% 0px -85% 0px' });
     for (const sec of sections) observer.observe(sec);
   }
+
+  document.addEventListener('favs:change', apply);
 
   apply();
 })();

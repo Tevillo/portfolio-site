@@ -785,7 +785,7 @@ fn people_unavailable_response() -> Response {
 pub async fn all_photos(State(state): State<AppState>) -> Response {
     let index = state.tag_index().await;
     match walk_groups(state.photos_root(), "", ThumbKind::Grid, false, None, &index).await {
-        Ok(groups) => views::all_photos_page(&groups).into_response(),
+        Ok(groups) => views::all_photos_page(&fold_favs_into_rolls(groups)).into_response(),
         Err(status) => status.into_response(),
     }
 }
@@ -1119,18 +1119,37 @@ pub(crate) fn favs_parent(path: &str) -> Option<&str> {
     last.eq_ignore_ascii_case("favs").then_some(parent)
 }
 
+/// The roll a folder inside a `favs/` directory belongs to: everything before
+/// the first `favs` segment. `2024/cali/favs` and `2024/cali/favs/PSD` both
+/// belong to `2024/cali`. `None` for a folder outside any `favs/`, and for a
+/// top-level `favs/`, which has no roll above it.
+fn favs_roll(path: &str) -> Option<&str> {
+    let mut end = 0;
+    for seg in path.split('/') {
+        if seg.eq_ignore_ascii_case("favs") {
+            return (end > 0).then(|| &path[..end - 1]);
+        }
+        end += seg.len() + 1;
+    }
+    None
+}
+
 /// Fold each `favs/` group into the roll it belongs to, favorites first.
 ///
 /// `walk_groups` emits one group per directory holding photos, so a roll with a
-/// `favs/` subfolder arrives as two sections — which is right for `/all`, where
-/// the point is to mirror the folder tree, and wrong for `/recent`, where the
-/// point is one section per roll. Merging keeps the favorites at the front and
+/// `favs/` subfolder arrives as two sections. Every page that lists rolls —
+/// `/all`, `/recent`, `/roll` — wants one section per roll instead, with the
+/// `favs/` folder never shown as a folder of its own. Merging keeps the favorites at the front and
 /// records how many there are, so `image_grid` can draw the line between them
 /// and the rest instead of splitting the grid in two.
 ///
 /// One grid rather than two matters beyond looks: `lightbox.js` builds its
 /// next/previous ring per `ul.grid`, so a second list would strand a viewer at
 /// the last favorite instead of carrying them on into the roll.
+///
+/// Folders kept inside a `favs/` (`favs/PSD`) are favorites of the same roll
+/// and fold in too, after the `favs/` folder's own photos and still ahead of
+/// the rule.
 ///
 /// A `favs/` folder whose parent holds no photos of its own has no group to
 /// merge into and is left standing alone — there is no roll for it to lead.
@@ -1140,13 +1159,18 @@ fn fold_favs_into_rolls(groups: Vec<FolderGroup>) -> Vec<FolderGroup> {
         // The walk is a pre-order DFS, so a folder always precedes its
         // children and the parent is already in `out` by the time its `favs/`
         // is reached.
-        let parent = favs_parent(&group.path).map(str::to_string);
+        let parent = favs_roll(&group.path).map(str::to_string);
         match parent.and_then(|p| out.iter_mut().find(|g| g.path == p)) {
             Some(roll) => {
-                let mut merged = group.images;
-                roll.favs_count += merged.len();
-                merged.append(&mut roll.images);
-                roll.images = merged;
+                // In after the favorites already folded in, so `favs/` leads
+                // and a folder inside it follows, both ahead of the rule.
+                let at = roll.favs_count;
+                roll.favs_count += group.images.len();
+                // The favs folder is part of the roll now, so its photos count
+                // toward how recently the roll was published (`/all` orders
+                // each year's rolls by this).
+                roll.newest_mtime = roll.newest_mtime.max(group.newest_mtime);
+                roll.images.splice(at..at, group.images);
             }
             None => out.push(group),
         }
@@ -2574,6 +2598,30 @@ mod tests {
 
     /// A favs folder whose parent holds no photos of its own has no roll to
     /// lead, so it stays a section rather than vanishing.
+    #[test]
+    fn favs_roll_cuts_at_the_first_favs_segment() {
+        assert_eq!(favs_roll("2024/cali/favs"), Some("2024/cali"));
+        assert_eq!(favs_roll("2024/cali/FAVS/PSD"), Some("2024/cali"));
+        assert_eq!(favs_roll("2024/cali"), None);
+        assert_eq!(favs_roll("2024/favs-of-mine/x"), None);
+        assert_eq!(favs_roll("favs/x"), None);
+    }
+
+    /// A folder kept inside `favs/` is favorites too: it follows the `favs/`
+    /// folder's own photos, still ahead of the rule.
+    #[test]
+    fn a_folder_inside_favs_folds_in_behind_the_favs() {
+        let folded = fold_favs_into_rolls(vec![
+            group("2024/cali", &["r.jpg"]),
+            group("2024/cali/favs", &["f.jpg"]),
+            group("2024/cali/favs/PSD", &["p.jpg"]),
+        ]);
+        assert_eq!(folded.len(), 1);
+        let names: Vec<&str> = folded[0].images.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["f.jpg", "p.jpg", "r.jpg"]);
+        assert_eq!(folded[0].favs_count, 2);
+    }
+
     #[test]
     fn an_orphan_favs_group_is_kept() {
         let folded = fold_favs_into_rolls(vec![group("2026/roll/favs", &["a.jpg"])]);
