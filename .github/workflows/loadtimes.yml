@@ -3,7 +3,7 @@ name: Load times
 # Measures the live site with perf/loadtimes.py and keeps every run.
 #
 # Runs weekly, on every push to main, and by hand. A push does not deploy
-# (reset.sh on the server does), so a push run measures whatever build is live
+# (deploy.sh on the server does), so a push run measures whatever build is live
 # at that moment, usually the one the push is about to replace. That is why
 # every run records the live build from /version and the trend report lists
 # where it changed: read a step in the trend against the deploy, not the push.

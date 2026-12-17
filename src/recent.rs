@@ -8,7 +8,7 @@
 //!
 //! It lives in a runtime file rather than a constant for the same reason
 //! `.password` does (see `set_password.sh`): adding photos needs only a file
-//! copy plus `update_db.sh`, with no `cargo build`, and requiring a rebuild to
+//! copy plus `build.sh --db-only`, with no `cargo build`, and requiring a rebuild to
 //! change which folders are current would put a deploy in the middle of the
 //! step that happens most often.
 //!

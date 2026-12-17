@@ -78,7 +78,7 @@ some other real person, which is exactly why the confirmation step exists.
 
 1. Copy the photos in, and refresh the tag database:
 
-       ./update_db.sh
+       ./build.sh --db-only
 
 2. Declare the new drop. This replaces the previous set:
 
@@ -90,7 +90,7 @@ some other real person, which is exactly why the confirmation step exists.
 
 3. Deploy, so `/recent` reflects the new set:
 
-       ./reset.sh
+       ./deploy.sh
 
 4. **Dry run first, always:**
 
@@ -109,14 +109,14 @@ some other real person, which is exactly why the confirmation step exists.
    re-running after a failure retries exactly what did not arrive, and running
    twice on an unchanged drop sends nothing.
 
-`notify` is deliberately not wired into `reset.sh`. Deploying and announcing are
+`notify` is deliberately not wired into `deploy.sh`. Deploying and announcing are
 different decisions, and only one of them is reversible.
 
 ## Handling requests
 
 **"Take that photo down."** The site hides any file with `hidden` in its name,
 and any folder path containing a `negative` segment. Rename the file in digiKam,
-re-run `./update_db.sh`, and it leaves every page — including the People pages
+re-run `./build.sh --db-only`, and it leaves every page — including the People pages
 and any future notification.
 
 **"Stop messaging me."** Append a line to `data/logs/subscribers.log` with an

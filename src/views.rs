@@ -282,7 +282,7 @@ of you and others in the People tab.";
 /// This is plumbing rather than copy — it reorders names the tag database
 /// already defines and invents nothing. The separate question of giving a
 /// section a *display name* different from its tag is still open; see
-/// `plans.md`.
+/// `docs/plans.md`.
 pub const SECTION_ORDER: &[&str] = &["portraits", "pastel", "wedding", "misc"];
 
 /// Per-section `<meta name="description">`, as (slug, description) pairs — the
@@ -765,11 +765,10 @@ fn newest_static_mtime() -> Option<u64> {
 /// `static/version.js` compares against `GET /version` to decide whether an
 /// already-open page is running an outdated build.
 ///
-/// Executable mtime rather than process start time: `reset.sh` has no
-/// `set -e`, so a failed `cargo build` still reaches `systemctl restart` and
-/// relaunches the *old* binary. A start-time version would force-reload every
-/// visitor for a deploy that never happened, and would do the same on every
-/// crash-loop restart and host reboot. Cargo only relinks when something
+/// Executable mtime rather than process start time: a restart can relaunch
+/// the *same* binary (a rollback, or a deploy whose build failed). A start-time
+/// version would force-reload every visitor for a deploy that never happened,
+/// and would do the same on every crash-loop restart and host reboot. Cargo only relinks when something
 /// actually changed, so exe mtime tracks real deploys.
 pub fn build_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();

@@ -674,7 +674,7 @@ pub(crate) async fn collect_jpegs(
 /// `portfolio-site notify [--dry-run]`
 ///
 /// Tells every confirmed subscriber about the folders in the recent set that
-/// they have not already heard about. Run after `update_db.sh`, once the new
+/// they have not already heard about. Run after `build.sh --db-only`, once the new
 /// photos are actually live.
 ///
 /// **Always dry-run first.** The recent set is whatever `.recent` currently

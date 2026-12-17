@@ -441,7 +441,7 @@ pub struct Digest {
 
 /// Render a digest into the owner's message.
 ///
-/// The wording is the owner's, from `plans.md`; this only fills the slots and
+/// The wording is the owner's, from `docs/plans.md`; this only fills the slots and
 /// decides where the line breaks go. Returns `(subject, body)` — the subject is
 /// the first line, so the two never drift apart, and Discord (which has no
 /// subject) simply ignores it.

@@ -335,9 +335,7 @@ that `/version` reports the new build and the main pages answer 200. If any
 check fails it puts the previous binary back and restarts, so a bad deploy
 undoes itself. Deploying the binary that is already live does nothing.
 
-Tests also run in GitHub Actions on every push. The old names still work:
-`./update_db.sh` is `./build.sh --db-only` and `./reset.sh` is
-`./deploy.sh --build`.
+Tests also run in GitHub Actions on every push.
 
 ## Layout
 
@@ -347,6 +345,7 @@ photos/          the archive (sibling of this checkout)
 └── digikam4.db  tags: portfolio, People (faces + tag thumbnails), thumbnail
 cache/           renditions and prebuilt zips — disposable
 data/            subscriber logs and API credentials — not disposable
+docs/            plans, and notify.md (the runbook for announcing new photos)
 ```
 
 ## Other commands
@@ -354,7 +353,7 @@ data/            subscriber logs and API credentials — not disposable
 Any unrecognised subcommand prints the full usage — `./portfolio-site help` will
 do it. (No arguments at all starts the web server, same as `serve`.) The usage
 covers `recent` (what the `/recent` page shows), `notify` (the subscriber
-mailout, with `--dry-run`), and `audit` (subscriber, download and per-job
+mailout, with `--dry-run`; see `docs/notify.md`), and `audit` (subscriber, download and per-job
 figures).
 
 ## Tests

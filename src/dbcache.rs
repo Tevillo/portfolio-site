@@ -4,7 +4,7 @@
 //! the people count and the portfolio sections both carry the withheld filter's
 //! correlated subquery for every tagged photo. Neither answer can change unless
 //! the database file does, so each is computed once and reused until the file's
-//! mtime moves. digiKam writes the file in place and `update_db.sh` replaces it,
+//! mtime moves. digiKam writes the file in place and `build.sh --db-only` replaces it,
 //! and both move the mtime, so a re-tag still shows up on the next request
 //! without a restart.
 //!

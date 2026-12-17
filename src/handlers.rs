@@ -718,7 +718,7 @@ fn person_initial(name: &str) -> String {
 /// confirmed face — and the page has no
 /// business knowing which frame it came out of. The pick comes from the cached
 /// people list (see [`crate::dbcache::DbCache`]), which reloads when the database file
-/// changes, so a re-tag in digiKam shows up as soon as `update_db.sh` has run.
+/// changes, so a re-tag in digiKam shows up as soon as `build.sh --db-only` has run.
 ///
 /// A bare status rather than the 404 page, like the other asset routes: a
 /// client asking for a JPEG has no use for a page of markup.

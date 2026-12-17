@@ -497,7 +497,7 @@ async fn a_database_change_reaches_the_cached_portfolio_sections() {
 }
 
 /// The people list is cached, but a change to the database still shows up on
-/// the next request — the promise `update_db.sh` relies on. Bram gains a face
+/// the next request — the promise `build.sh --db-only` relies on. Bram gains a face
 /// between two loads of /people, and the second one has to show it.
 #[tokio::test]
 async fn a_database_change_reaches_the_cached_people_list() {
