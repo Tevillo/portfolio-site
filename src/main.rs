@@ -1,5 +1,6 @@
 mod archive;
 mod audit;
+mod dbcache;
 mod handlers;
 mod nether;
 mod notify;

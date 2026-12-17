@@ -469,6 +469,33 @@ async fn a_person_with_no_face_gets_a_letter_and_not_a_photograph() {
     );
 }
 
+/// The portfolio sections are cached, but a change to the database still shows
+/// up on the next request. A section renamed in digiKam between two loads of `/`
+/// has to appear under its new name in the tab strip.
+#[tokio::test]
+async fn a_database_change_reaches_the_cached_portfolio_sections() {
+    let f = portfolio_fixture_with(&["alpha", "beta"]);
+    let html = body_string(get(&f.router, "/").await).await;
+    assert!(html.contains("/portfolio/beta"), "no beta tab to begin with: {html}");
+
+    let db = f.photos.join("digikam4.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("UPDATE Tags SET name = 'gamma' WHERE name = 'beta'", []).unwrap();
+    drop(conn);
+    // Pushed forward explicitly, as in the people test: the write can land in
+    // the same mtime tick as the fixture's own.
+    std::fs::File::options()
+        .write(true)
+        .open(&db)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+
+    let html = body_string(get(&f.router, "/").await).await;
+    assert!(html.contains("/portfolio/gamma"), "the rename never reached /: {html}");
+    assert!(!html.contains("/portfolio/beta"), "the old section is still served");
+}
+
 /// The people list is cached, but a change to the database still shows up on
 /// the next request — the promise `update_db.sh` relies on. Bram gains a face
 /// between two loads of /people, and the second one has to show it.

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
@@ -140,16 +141,16 @@ async fn portfolio_response(state: &AppState, want: Option<&str>) -> Response {
 ///
 /// Every failure collapses to an empty list; see [`portfolio_response`] for what
 /// each caller does with that.
-async fn portfolio_sections(state: &AppState) -> Vec<portfolio::Section> {
-    let Some(db) = state.db_path().cloned() else {
-        warn!("portfolio tag database not available; rendering empty portfolio");
-        return Vec::new();
-    };
-    match portfolio::list_sections(db).await {
-        Ok(s) => s,
-        Err(e) => {
+async fn portfolio_sections(state: &AppState) -> Arc<Vec<portfolio::Section>> {
+    match state.portfolio_sections().await {
+        None => {
+            warn!("portfolio tag database not available; rendering empty portfolio");
+            Arc::default()
+        }
+        Some(Ok(s)) => s,
+        Some(Err(e)) => {
             warn!(error = ?e, "listing portfolio sections failed");
-            Vec::new()
+            Arc::default()
         }
     }
 }
@@ -316,16 +317,20 @@ pub async fn about(State(state): State<AppState>) -> Response {
 /// scan of the whole portfolio. `None` with no database or no tagged photos,
 /// and the page then renders without one.
 async fn random_portfolio_photo(state: &AppState) -> Option<(String, String, (u32, u32))> {
-    let (skipped, kept): (Vec<_>, Vec<_>) = portfolio_sections(state)
-        .await
-        .into_iter()
+    let sections = portfolio_sections(state).await;
+    let (skipped, kept): (Vec<_>, Vec<_>) = sections
+        .iter()
         .partition(|s| views::ABOUT_PHOTO_SKIP_SECTIONS.contains(&s.slug.as_str()));
-    let skip: HashSet<String> = skipped.into_iter().flat_map(|s| s.photos).map(|p| p.rel).collect();
-    let mut seen: HashSet<String> = HashSet::new();
-    let photos: Vec<portfolio::SectionPhoto> = kept
-        .into_iter()
-        .flat_map(|s| s.photos)
-        .filter(|p| !skip.contains(&p.rel) && seen.insert(p.rel.clone()))
+    let skip: HashSet<&str> = skipped
+        .iter()
+        .flat_map(|s| &s.photos)
+        .map(|p| p.rel.as_str())
+        .collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let photos: Vec<&portfolio::SectionPhoto> = kept
+        .iter()
+        .flat_map(|s| &s.photos)
+        .filter(|p| !skip.contains(p.rel.as_str()) && seen.insert(p.rel.as_str()))
         .collect();
     if photos.is_empty() {
         return None;
@@ -337,7 +342,7 @@ async fn random_portfolio_photo(state: &AppState) -> Option<(String, String, (u3
         0u8,
     ) % photos.len() as u64) as usize;
     for i in 0..photos.len().min(5) {
-        let p = &photos[(start + i) % photos.len()];
+        let p = photos[(start + i) % photos.len()];
         let Ok(path) = safe_resolve(state.photos_root(), &p.rel).await else {
             continue;
         };
@@ -420,7 +425,8 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
 
     // Every portfolio section except the leading one, which is already listed as
     // "/" above. Adding its slug too would put a URL that 301s into the sitemap.
-    if let Some((_front, rest)) = portfolio_sections(&state).await.split_first() {
+    let sections = portfolio_sections(&state).await;
+    if let Some((_front, rest)) = sections.split_first() {
         paths.extend(
             rest.iter()
                 .map(|s| format!("/portfolio/{}", encode_path(&s.slug))),
@@ -711,7 +717,7 @@ fn person_initial(name: &str) -> String {
 /// is: one face per person — their digiKam tag thumbnail, or their biggest
 /// confirmed face — and the page has no
 /// business knowing which frame it came out of. The pick comes from the cached
-/// people list (see [`people::Cache`]), which reloads when the database file
+/// people list (see [`crate::dbcache::DbCache`]), which reloads when the database file
 /// changes, so a re-tag in digiKam shows up as soon as `update_db.sh` has run.
 ///
 /// A bare status rather than the 404 page, like the other asset routes: a

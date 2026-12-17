@@ -1,8 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::dbcache::DbCache;
 use crate::notify::RateLimiter;
 use crate::people::{self, Person};
+use crate::portfolio::{self, Section};
 use crate::tags::{self, TagIndex};
 
 #[derive(Clone)]
@@ -21,7 +23,9 @@ struct Inner {
     /// The `Archive` tag tree, reloaded when the database changes.
     tags: tags::Cache,
     /// Everyone on /people, reloaded when the database changes.
-    people: people::Cache,
+    people: DbCache<Vec<Person>>,
+    /// The portfolio's sections, reloaded when the database changes.
+    sections: DbCache<Vec<Section>>,
     /// Throttles `/archive?k=` attempts per client address.
     archive_limiter: RateLimiter,
 }
@@ -42,7 +46,8 @@ impl AppState {
             nether_root,
             notify_limiter: RateLimiter::new(),
             tags: tags::Cache::default(),
-            people: people::Cache::default(),
+            people: DbCache::default(),
+            sections: DbCache::default(),
             archive_limiter: RateLimiter::new(),
         }))
     }
@@ -77,11 +82,19 @@ impl AppState {
         self.0.tags.get(self.0.db_path.as_ref()).await
     }
 
-    /// Everyone on /people, with their counts and faces. See
-    /// [`people::Cache`]. `None` with no database.
+    /// Everyone on /people, with their counts and faces. Cached until the
+    /// database changes; see [`DbCache`]. `None` with no database.
     pub async fn people(&self) -> Option<anyhow::Result<Arc<Vec<Person>>>> {
         let db = self.0.db_path.as_ref()?;
-        Some(self.0.people.get(db).await)
+        Some(self.0.people.get(db, people::list_people).await)
+    }
+
+    /// The portfolio's sections in display order, with their photographs.
+    /// Cached until the database changes; see [`DbCache`]. `None` with no
+    /// database.
+    pub async fn portfolio_sections(&self) -> Option<anyhow::Result<Arc<Vec<Section>>>> {
+        let db = self.0.db_path.as_ref()?;
+        Some(self.0.sections.get(db, portfolio::list_sections).await)
     }
 
     pub fn nether_root(&self) -> &PathBuf {

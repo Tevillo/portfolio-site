@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, params};
@@ -85,43 +83,6 @@ pub async fn list_people(db_path: PathBuf) -> Result<Vec<Person>> {
     tokio::task::spawn_blocking(move || list_people_blocking(&db_path))
         .await
         .context("people listing task panicked")?
-}
-
-/// The current [`list_people`] answer, reloaded when the database file's mtime
-/// moves — the same freshness rule as [`crate::tags::Cache`], so a re-tag still
-/// shows up as soon as `update_db.sh` has run.
-///
-/// Worth caching because the person count is the slow query on the site (it
-/// carries the withheld filter's correlated subquery for every tagged photo),
-/// and because `/face/:name` needs the whole list to find one person's face. One
-/// /people view fetches every tile at once, so without this a visit cost one
-/// listing for the page and another for each face — and an hour later, when the
-/// browser revalidated the faces, the same again just to answer 304s.
-///
-/// The lock is an async one held across the load, on purpose: when the tiles
-/// arrive together against a cold or stale cache they wait for one query rather
-/// than each running their own.
-#[derive(Default)]
-pub struct Cache {
-    slot: tokio::sync::Mutex<Option<(SystemTime, Arc<Vec<Person>>)>>,
-}
-
-impl Cache {
-    pub async fn get(&self, db_path: &Path) -> Result<Arc<Vec<Person>>> {
-        let mut slot = self.slot.lock().await;
-        // An unreadable mtime is never a cache hit: no answer is kept against
-        // it, so every request reloads rather than one stale list being served
-        // forever.
-        let mtime = tokio::fs::metadata(db_path).await.and_then(|m| m.modified()).ok();
-        if let (Some(mtime), Some((seen, people))) = (mtime, slot.as_ref())
-            && *seen == mtime
-        {
-            return Ok(people.clone());
-        }
-        let people = Arc::new(list_people(db_path.to_path_buf()).await?);
-        *slot = mtime.map(|m| (m, people.clone()));
-        Ok(people)
-    }
 }
 
 pub async fn list_person_photos(db_path: PathBuf, person_name: String) -> Result<Vec<PersonPhoto>> {
