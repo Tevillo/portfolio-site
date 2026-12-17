@@ -1,15 +1,6 @@
 #!/bin/sh
-# Abort on the first failure. Without this a failed `cargo build` still fell
-# through to `systemctl restart`, relaunching the *old* binary as if the deploy
-# had succeeded.
-set -eu
-
-git pull
-cargo build --release
-rm ./portfolio-site
-ln ./target/release/portfolio-site ./portfolio-site
-# Pre-generate every rendition so the first visitor after a deploy
-# never pays the on-demand decode cost. Safe to run against the live server
-# (atomic writes); already-fresh renditions are skipped cheaply.
-./portfolio-site warm
-sudo systemctl restart portfolio-site.service
+# Renamed. Deploying is now ./build.sh on the desktop (compile, test, publish,
+# warm), then ./deploy.sh on the server (install, restart, check). What this
+# script used to do, building on the server itself, is ./deploy.sh --build.
+echo "reset.sh is now ./deploy.sh --build (see README, Deploying)" >&2
+exec "$(dirname "$0")/deploy.sh" --build "$@"

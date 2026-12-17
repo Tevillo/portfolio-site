@@ -71,7 +71,7 @@ JPEGs at the job root are browsable too, under a tab named after the job.
 
 Within a tab, photographs are ordered by their digiKam star rating, highest
 first — the same ranking the portfolio uses — then by filename. Unrated counts
-as zero stars. Ratings come from the database, so they need `./update_db.sh`
+as zero stars. Ratings come from the database, so they need `./build.sh --db-only`
 before the page reflects them; with no database the order is plain filename.
 
 **What counts as a file.** JPEGs are `.jpg`/`.jpeg`. RAWs are `cr2 cr3 nef nrw
@@ -112,7 +112,7 @@ lives where the portfolio's judgements live: **digiKam**.
 1. In digiKam, find the frame you want.
 2. Tag it `thumbnail`. Tag the JPEG *and* its RAW if that is how you work — only
    the JPEG can be rendered, and only it is picked.
-3. Copy the database over: `./update_db.sh`
+3. Publish the database: `./build.sh --db-only`
 
 The tag is matched by name at any depth, so typing "thumbnail" into digiKam's tag
 box (which lands it at the root, beside `portfolio` and `People`) is enough.
@@ -223,7 +223,7 @@ on demand and cached under `cache/`:
 
 `./portfolio-site warm` builds every missing rendition so the first visitor after
 a deploy pays nothing; `warm --prune` also deletes renditions whose source is
-gone. `reset.sh` runs `warm` as part of every deploy.
+gone. `build.sh` runs `warm` every time it publishes the database.
 
 ### Failed passwords
 
@@ -257,7 +257,7 @@ Which of a person's faces gets used:
 
 So there is nothing to set up: confirming faces is enough to fill the page, and
 setting a tag thumbnail is how you overrule the automatic pick for one person.
-Either way it needs `./update_db.sh` before the site sees it.
+Either way it needs `./build.sh --db-only` before the site sees it.
 
 **Set the tag thumbnail on a JPEG.** Only `.jpg`/`.jpeg` can be rendered, so a
 tag thumbnail set on a TIFF or a RAW is an error and shows as a broken tile — it
@@ -298,21 +298,46 @@ not.
 
 ## Deploying
 
+Two machines, two scripts. The heavy work happens on the desktop, where digiKam
+lives; the server only swaps in what was built and restarts. This checkout is on
+the server's drive (mounted on the desktop at `/mnt/server`), so anything the
+desktop stages is already on the server.
+
+**On the desktop:**
+
 ```
-./reset.sh
+./build.sh             # code changed: build, test, stage, publish the db, warm
+./build.sh --db-only   # only tagged or added photos: publish the db, warm
 ```
 
-Pulls, builds release, relinks `./portfolio-site`, warms renditions, restarts
-the service. Aborts on the first failure, so a broken build never restarts the
-old binary as if it had succeeded.
+- **Build and test.** Compiled on the desktop for baseline x86-64, so it runs
+  on the server's older CPU. Tests run only when the binary changed.
+- **Stage.** The binary goes to `staged/portfolio-site` with a `staged/BUILD`
+  note (commit, time). Nothing live changes yet.
+- **Publish the database.** A consistent snapshot even while digiKam is open,
+  refused if it has lost more than half its images or tags (`--force`
+  overrides), swapped in atomically. The site picks it up on the next request,
+  with no restart.
+- **Warm.** Renditions and face crops for anything new, built on the desktop,
+  so no visitor waits on the server to build them.
 
-`./update_db.sh` publishes the digiKam database to the site — needed after
-tagging anything the site reads (`portfolio/*`, People, ratings, a job's
-`thumbnail`) and after adding photos. Run it on the desktop, where digiKam
-lives. It takes a consistent snapshot even while digiKam is open, refuses one
-that has lost more than half its images or tags (`--force` overrides), swaps it
-in atomically, then runs `warm` from the desktop so new photos and faces are
-rendered before anyone asks for them.
+**On the server**, when code changed:
+
+```
+./deploy.sh              # install the staged binary, restart, check
+./deploy.sh --build      # desktop unavailable: pull, compile and warm here
+./deploy.sh --rollback   # put the previous binary back
+```
+
+`deploy.sh` first runs the new binary once to make sure it works on the server,
+keeps the old one as `portfolio-site.prev`, restarts the service, then checks
+that `/version` reports the new build and the main pages answer 200. If any
+check fails it puts the previous binary back and restarts, so a bad deploy
+undoes itself. Deploying the binary that is already live does nothing.
+
+Tests also run in GitHub Actions on every push. The old names still work:
+`./update_db.sh` is `./build.sh --db-only` and `./reset.sh` is
+`./deploy.sh --build`.
 
 ## Layout
 

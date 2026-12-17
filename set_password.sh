@@ -56,8 +56,9 @@ chmod 600 "$pw_file"
 echo "wrote $pw_file"
 
 # Offer to prebuild the download archives so the client never waits on the
-# first download click. Only proposes it when the release binary exists.
-bin="$script_dir/target/release/portfolio-site"
+# first download click. Uses the deployed binary, so the archives match the
+# code the server is running.
+bin="$script_dir/portfolio-site"
 if [[ -x "$bin" ]]; then
     read -r -p "Prebuild zip archives for '$name' now? (y/N) " yn
     if [[ "$yn" =~ ^[Yy] ]]; then
