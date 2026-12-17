@@ -23,6 +23,15 @@ prev=./portfolio-site.prev
 
 systemctl cat "$service" >/dev/null 2>&1 || { echo "error: no $service here; deploy.sh runs on the server" >&2; exit 1; }
 
+# The unit must run the binary this script installs, or a restart relaunches
+# whatever it points at instead.
+if ! systemctl show -p ExecStart --value "$service" | grep -q "path=$PWD/portfolio-site ;"; then
+    echo "error: $service does not run $PWD/portfolio-site. Point it there:" >&2
+    echo "  sudo sed -i 's#^ExecStart=.*#ExecStart=$PWD/portfolio-site#' /etc/systemd/system/$service" >&2
+    echo "  sudo systemctl daemon-reload" >&2
+    exit 1
+fi
+
 step() { printf '\n== %s\n' "$*"; }
 
 # Copy, then rename, so the binary is never half-written.
@@ -58,7 +67,7 @@ restart_and_check() {
     sudo systemctl restart "$service"
     local want got="" path code ok=0
     want="$(build_id)"
-    for _ in $(seq 60); do
+    for _ in $(seq 20); do
         got="$(curl -fsS --max-time 2 http://127.0.0.1:3000/version 2>/dev/null || true)"
         [[ "$got" == "$want" ]] && break
         sleep 0.5
