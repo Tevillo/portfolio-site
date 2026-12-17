@@ -1,0 +1,93 @@
+name: Load times
+
+# Measures the live site with perf/loadtimes.py and keeps every run.
+#
+# Scheduled rather than on push: a push does not deploy (reset.sh on the server
+# does), so a run on push would measure the build that is about to be replaced.
+# The deployed build is recorded with each run from /version instead, and the
+# trend report lists where it changed.
+#
+# History lives on the `perf-history` branch, not main: history.jsonl (every run,
+# raw) and README.md (the trend report, which GitHub renders on the branch page).
+# Keeping it off main means a measurement never lands in the code's log.
+#
+# A run that finds errors (a 404 on a linked image, a page answering 500) still
+# saves its history, and then fails, so GitHub's failed-run email is the alert.
+
+on:
+  schedule:
+    # Every 6 hours, at :17 to stay off the top of the hour, when GitHub's
+    # scheduler is busiest and runs start late.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Note saved with the run, e.g. 'after the sections cache'"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+# Two runs at once would race to push the history branch.
+concurrency:
+  group: loadtimes
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the history branch
+        run: |
+          if git fetch --depth=1 origin perf-history:perf-history; then
+            git worktree add history perf-history
+          else
+            # First run: start the branch with no history from main.
+            git worktree add --orphan -b perf-history history
+          fi
+
+      - name: Measure
+        id: measure
+        env:
+          LABEL: ${{ inputs.label || 'scheduled' }}
+        run: |
+          set +e
+          python3 perf/loadtimes.py run --history history/history.jsonl --label "$LABEL" | tee run.txt
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        run: |
+          # The trend view over roughly the last month of scheduled runs.
+          python3 perf/loadtimes.py report --history history/history.jsonl --markdown --last 120 \
+            > history/README.md || true
+          {
+            echo '## This run'
+            echo '```'
+            cat run.txt
+            echo '```'
+            # The branch README opens with its own title; drop it here.
+            tail -n +2 history/README.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save history
+        working-directory: history
+        run: |
+          git add -A .
+          if git diff --cached --quiet; then
+            echo "nothing recorded (the run could not reach the site)"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Load times $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push origin perf-history
+
+      - name: Fail if the run found errors
+        if: steps.measure.outputs.status != '0'
+        run: |
+          echo "loadtimes.py exited ${{ steps.measure.outputs.status }}; the Errors section above says which checks failed"
+          exit 1

@@ -5,6 +5,10 @@
     perf/loadtimes.py run --only people    just one area (page path's first segment)
     perf/loadtimes.py report               trend of every check across past runs
     perf/loadtimes.py report --slowest     the slowest checks in the latest run
+    perf/loadtimes.py report --markdown    trend lines with sparklines, as Markdown
+
+Every command takes --history PATH to read and write a history file other than
+the default; the GitHub workflow keeps its own on the `perf-history` branch.
 
 Every run is appended to perf/history.jsonl (one JSON object per line) along
 with the commit /version reports, so a change in timing can be lined up with
@@ -552,6 +556,121 @@ def short(path: str, width: int = 40) -> str:
     return path if len(path) <= width else "…" + path[-(width - 1):]
 
 
+def rows_for(run: dict) -> dict[str, float]:
+    """One number per check in a run, keyed for lining runs up.
+
+    Pages and page loads per path; assets folded to one row per kind, since the
+    sampled files themselves change as photographs are added.
+    """
+    out: dict[str, float] = {}
+    kinds: dict[str, list[float]] = {}
+    for r in run["results"]:
+        if r["kind"] == "page":
+            out[f"{'page':<10} {r['path']}"] = r["server_ms"]
+        elif r["kind"] == "pageload":
+            out[f"{'pageload':<10} {r['path']}"] = r["total_ms"]
+        else:
+            kinds.setdefault(f"{r['kind']:<10} {r['area']}", []).append(r["server_ms"])
+    for k, v in kinds.items():
+        out[k] = median(v)
+    return out
+
+
+SPARK = "▁▂▃▄▅▆▇█"
+
+
+def sparkline(values: list[float | None]) -> str:
+    """Oldest to newest. A gap is a run that did not measure this check (an
+    --only run, or a page that was not there yet).
+
+    Scaled from the row's best value over a span of at least half its worst,
+    so run-to-run noise (82 ms, then 83) stays flat and only a change worth
+    seeing climbs the blocks. A row scaled to its own min and max draws a
+    1 ms wobble as a full-height jump.
+    """
+    present = [v for v in values if v is not None]
+    if not present:
+        return ""
+    lo, hi = min(present), max(present)
+    span = max(hi - lo, hi * 0.5, 1.0)
+    out = []
+    for v in values:
+        if v is None:
+            out.append(" ")
+        else:
+            out.append(SPARK[min(len(SPARK) - 1, int((v - lo) / span * len(SPARK)))])
+    return "".join(out)
+
+
+def markdown_report(runs: list[dict]) -> str:
+    """The trend view: one line per check across the given runs, oldest first.
+
+    Written for GitHub to render, as the `perf-history` branch's README and each
+    workflow run's summary.
+    """
+    per_run = [rows_for(r) for r in runs]
+    keys = sorted({k for pr in per_run for k in pr})
+    first, last = runs[0], runs[-1]
+    lines = [
+        "# Load times",
+        "",
+        f"{len(runs)} run{'s' if len(runs) != 1 else ''} against {last['base']}, "
+        f"{first['ts'][:16].replace('T', ' ')} to {last['ts'][:16].replace('T', ' ')} UTC. "
+        "Written by `perf/loadtimes.py report --markdown`; the raw runs are "
+        "`history.jsonl` beside this file.",
+        "",
+        "Milliseconds. Pages, assets and revalidation are server time (request sent "
+        "to first byte); page loads are wall time for the HTML and everything it "
+        "loads. **▲** marks a latest value well above the median "
+        f"(more than {FLAG_RATIO:.2f}× and {FLAG_MIN_MS:.0f} ms).",
+        "",
+    ]
+
+    sections = [
+        ("page", "Pages"),
+        ("pageload", "Full page loads"),
+        ("asset", "Assets, by kind"),
+        ("revalidate", "Revalidation (304), by kind"),
+    ]
+    for kind, title in sections:
+        these = [k for k in keys if k.split()[0] == kind]
+        if not these:
+            continue
+        lines += [f"## {title}", "",
+                  "| check | latest | median | best | worst | trend |",
+                  "| --- | ---: | ---: | ---: | ---: | --- |"]
+        for k in these:
+            values = [pr.get(k) for pr in per_run]
+            present = [v for v in values if v is not None]
+            latest = values[-1]
+            mid = median(present)
+            flag = ""
+            if latest is not None and latest > mid * FLAG_RATIO and latest - mid > FLAG_MIN_MS:
+                flag = " ▲"
+            name = urllib.parse.unquote(k.split(maxsplit=1)[1]).replace("|", "\\|")
+            lines.append(
+                f"| `{name}` | {fmt_ms(latest)}{flag} | {fmt_ms(mid)} | "
+                f"{fmt_ms(min(present))} | {fmt_ms(max(present))} | `{sparkline(values)}` |"
+            )
+        lines.append("")
+
+    # Where the deployed build changed, so a step in a trend line can be put
+    # against the deploy that made it.
+    deploys = []
+    for r in runs:
+        v = r.get("version") or "?"
+        if not deploys or deploys[-1][1] != v:
+            deploys.append((r["ts"][:16].replace("T", " "), v))
+    lines += ["## Deploys seen", "", "| first measured (UTC) | version |", "| --- | --- |"]
+    lines += [f"| {when} | `{v}` |" for when, v in deploys]
+
+    errors = [r["id"] for r in last["results"] if r["errors"]]
+    if errors:
+        lines += ["", "## Errors in the latest run", ""]
+        lines += [f"- `{urllib.parse.unquote(e)}`" for e in errors]
+    return "\n".join(lines) + "\n"
+
+
 def report(args: argparse.Namespace) -> int:
     base = args.base.rstrip("/")
     runs = latest_runs(base, args.last)[::-1]  # oldest first, for reading left to right
@@ -562,21 +681,9 @@ def report(args: argparse.Namespace) -> int:
         print_slowest(runs[-1]["results"], 25)
         return 0
 
-    # Pages and page loads per check; assets folded to one row per kind, since
-    # the sampled files themselves change as photographs are added.
-    def rows_for(run: dict) -> dict[str, float]:
-        out: dict[str, float] = {}
-        kinds: dict[str, list[float]] = {}
-        for r in run["results"]:
-            if r["kind"] == "page":
-                out[f"page      {r['path']}"] = r["server_ms"]
-            elif r["kind"] == "pageload":
-                out[f"pageload  {r['path']}"] = r["total_ms"]
-            else:
-                kinds.setdefault(f"{r['kind']:<10}{r['area']}", []).append(r["server_ms"])
-        for k, v in kinds.items():
-            out[k] = median(v)
-        return out
+    if args.markdown:
+        print(markdown_report(runs))
+        return 0
 
     per_run = [rows_for(r) for r in runs]
     keys = sorted({k for pr in per_run for k in pr})
@@ -593,6 +700,7 @@ def report(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    global HISTORY
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -602,6 +710,7 @@ def main() -> int:
     r.add_argument("--only", help="one area, e.g. people, roll, nether, face")
     r.add_argument("--label", help="a note saved with the run, e.g. 'after people cache'")
     r.add_argument("--dry-run", action="store_true", help="print the report without saving it")
+    r.add_argument("--history", type=Path, help=f"history file (default {HISTORY})")
     r.set_defaults(func=run)
 
     p = sub.add_parser("report", help="show recorded runs side by side")
@@ -609,9 +718,13 @@ def main() -> int:
     p.add_argument("--last", type=int, default=8, help="how many runs to show (default 8)")
     p.add_argument("--only", help="one area")
     p.add_argument("--slowest", action="store_true", help="the slowest checks in the latest run")
+    p.add_argument("--markdown", action="store_true", help="trend lines with sparklines, as Markdown")
+    p.add_argument("--history", type=Path, help=f"history file (default {HISTORY})")
     p.set_defaults(func=report)
 
     args = ap.parse_args()
+    if args.history:
+        HISTORY = args.history
     return args.func(args)
 
 
