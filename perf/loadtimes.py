@@ -17,8 +17,10 @@ the deploy that caused it.
 What is measured, and why each one:
 
   page        Each page on its own: HTML only. `server` is the time between the
-              request being sent and the first byte coming back, i.e. the
-              handler's own cost with the network and TLS taken out.
+              request being sent and the first byte coming back: the handler's
+              work plus one network round trip (connect and TLS are excluded).
+              `net` takes the round trip out too, so it is the handler's work
+              alone. See `rtt` below.
   asset       Each rendition kind (thumb, preview, face, ...) fetched cold, as a
               first visit would.
   revalidate  The same assets fetched again with If-None-Match, which is what a
@@ -28,6 +30,12 @@ What is measured, and why each one:
   pageload    A page the way a browser loads it: the HTML, then every image,
               stylesheet and script it would fetch, six connections at a time.
               The wall-clock number is the one a visitor feels.
+
+The round trip (`rtt`): each run first times /version, which does no work at
+all, and keeps the median. Subtracting it from `server` gives `net`. On a LAN it
+is under a millisecond and makes no difference; from GitHub's runners it is
+~35 ms, and it varies between runs, which would otherwise read as every page on
+the site getting slower or faster at once. Comparisons and trends use `net`.
 
 URLs are discovered from sitemap.xml and the pages themselves, then sampled
 deterministically (evenly spaced over the sorted list), so two runs measure the
@@ -101,7 +109,7 @@ FLAG_MIN_MS = 20.0
 @dataclass
 class Sample:
     status: int
-    server_ms: float  # request sent -> first byte
+    server_ms: float  # request sent -> first byte: handler + one round trip
     total_ms: float  # whole request, connect included
     size: int
     etag: str | None = None
@@ -366,6 +374,11 @@ def run(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
 
+    # The network round trip, from an endpoint that does no work. At least five
+    # samples whatever --reps is: every `net` figure in the run leans on it.
+    rtt = median([fetch(base + "/version").server_ms for _ in range(max(args.reps, 5))])
+    print(f"network round trip {fmt_ms(rtt)} ms", file=sys.stderr)
+
     results: list[dict] = []
     for page in plan.pages:
         results.append(check("page", page, [fetch(base + page) for _ in range(args.reps)]))
@@ -406,6 +419,7 @@ def run(args: argparse.Namespace) -> int:
         "label": args.label,
         "reps": args.reps,
         "only": args.only,
+        "rtt_ms": round(rtt, 2),
         "results": results,
     }
     previous = latest_runs(base, 1)
@@ -475,27 +489,52 @@ def table(headers: list[str], rows: list[list[str]], right: set[int]) -> None:
         print(line(r))
 
 
+def rtt_of(run: dict) -> float | None:
+    """The run's network round trip. Runs from before it was recorded fall back
+    to their own `/version` page check, which measured the same thing."""
+    if run.get("rtt_ms") is not None:
+        return run["rtt_ms"]
+    for r in run["results"]:
+        if r["id"] == "page /version":
+            return r["server_ms"]
+    return None
+
+
+def net_ms(r: dict, rtt: float | None) -> float:
+    """`server` with the round trip taken out: the handler's work alone.
+    Never below zero, since the round trip is itself a median."""
+    if rtt is None:
+        return r["server_ms"]
+    return max(0.0, r["server_ms"] - rtt)
+
+
 def print_run(record: dict, previous: dict | None) -> None:
     before = {r["id"]: r for r in (previous or {}).get("results", [])}
+    rtt, rtt_before = rtt_of(record), rtt_of(previous) if previous else None
     res = record["results"]
     when = record["ts"].replace("T", " ")[:16]
     print(f"\nRun {when} UTC  ·  {record['base']}  ·  version {record['version'] or '?'}")
+    print(f"Network round trip {fmt_ms(rtt)} ms (from /version). "
+          "net = server minus that: the handler's own work.")
     if previous:
         print(f"Δ is against {previous['ts'].replace('T', ' ')[:16]} "
-              f"(version {previous.get('version') or '?'}), in ms")
+              f"(version {previous.get('version') or '?'}), in ms of net")
 
     pages = [r for r in res if r["kind"] == "page"]
     if pages:
-        print("\nPages — HTML only (server = handler time, total = whole request)")
+        print("\nPages — HTML only (net = handler work, server = + round trip, "
+              "total = whole request)")
         rows = []
         for r in pages:
             b = before.get(r["id"])
             rows.append([
-                r["area"], r["path"], fmt_ms(r["server_ms"]), fmt_ms(r["total_ms"]),
-                fmt_ms(r["first_ms"]), f"{r['samples'][0]['size'] // 1024}K",
-                err(r), fmt_delta(r["server_ms"], b and b["server_ms"]),
+                r["area"], r["path"], fmt_ms(net_ms(r, rtt)), fmt_ms(r["server_ms"]),
+                fmt_ms(r["total_ms"]), fmt_ms(r["first_ms"]),
+                f"{r['samples'][0]['size'] // 1024}K", err(r),
+                fmt_delta(net_ms(r, rtt), b and net_ms(b, rtt_before)),
             ])
-        table(["area", "path", "server", "total", "first", "size", "", "Δ server"], rows, {2, 3, 4, 5})
+        table(["area", "path", "net", "server", "total", "first", "size", "", "Δ net"],
+              rows, {2, 3, 4, 5, 6})
 
     for kind, title in (
         ("asset", "Assets — cold fetch, median over the sampled files of each kind"),
@@ -508,15 +547,15 @@ def print_run(record: dict, previous: dict | None) -> None:
         rows = []
         for k in sorted({r["area"] for r in group}):
             these = [r for r in group if r["area"] == k]
-            srv = median([r["server_ms"] for r in these])
+            net = median([net_ms(r, rtt) for r in these])
             worst = max(these, key=lambda r: r["server_ms"])
-            was = [before[r["id"]]["server_ms"] for r in these if r["id"] in before]
+            was = [net_ms(before[r["id"]], rtt_before) for r in these if r["id"] in before]
             rows.append([
-                k, str(len(these)), fmt_ms(srv), fmt_ms(worst["server_ms"]),
+                k, str(len(these)), fmt_ms(net), fmt_ms(net_ms(worst, rtt)),
                 short(worst["path"]), "ERR" if any(r["errors"] for r in these) else "",
-                fmt_delta(srv, median(was) if was else None),
+                fmt_delta(net, median(was) if was else None),
             ])
-        table(["kind", "n", "server", "worst", "worst file", "", "Δ server"], rows, {1, 2, 3})
+        table(["kind", "n", "net", "worst", "worst file", "", "Δ net"], rows, {1, 2, 3})
 
     loads = [r for r in res if r["kind"] == "pageload"]
     if loads:
@@ -533,7 +572,7 @@ def print_run(record: dict, previous: dict | None) -> None:
         table(["page", "wall", "first", "files", "bytes", "slowest file (ms)", "", "Δ wall"],
               rows, {1, 2, 3, 4})
 
-    print_slowest(res, 8)
+    print_slowest(record, 8)
     errors = [r for r in res if r["errors"]]
     if errors:
         print("\nErrors")
@@ -542,11 +581,12 @@ def print_run(record: dict, previous: dict | None) -> None:
             print(f"  {r['id']}  status {codes or '(asset failures in page load)'}")
 
 
-def print_slowest(res: list[dict], n: int) -> None:
-    single = [r for r in res if r["kind"] in ("page", "asset", "revalidate")]
+def print_slowest(run: dict, n: int) -> None:
+    rtt = rtt_of(run)
+    single = [r for r in run["results"] if r["kind"] in ("page", "asset", "revalidate")]
     single.sort(key=lambda r: r["server_ms"], reverse=True)
-    print(f"\nSlowest {n} single requests by server time")
-    table(["ms", "check"], [[fmt_ms(r["server_ms"]), r["id"]] for r in single[:n]], {0})
+    print(f"\nSlowest {n} single requests by handler time (net)")
+    table(["net", "check"], [[fmt_ms(net_ms(r, rtt)), r["id"]] for r in single[:n]], {0})
 
 
 def err(r: dict) -> str:
@@ -564,15 +604,16 @@ def rows_for(run: dict) -> dict[str, float]:
     Pages and page loads per path; assets folded to one row per kind, since the
     sampled files themselves change as photographs are added.
     """
+    rtt = rtt_of(run)
     out: dict[str, float] = {}
     kinds: dict[str, list[float]] = {}
     for r in run["results"]:
         if r["kind"] == "page":
-            out[f"{'page':<10} {r['path']}"] = r["server_ms"]
+            out[f"{'page':<10} {r['path']}"] = net_ms(r, rtt)
         elif r["kind"] == "pageload":
             out[f"{'pageload':<10} {r['path']}"] = r["total_ms"]
         else:
-            kinds.setdefault(f"{r['kind']:<10} {r['area']}", []).append(r["server_ms"])
+            kinds.setdefault(f"{r['kind']:<10} {r['area']}", []).append(net_ms(r, rtt))
     for k, v in kinds.items():
         out[k] = median(v)
     return out
@@ -621,8 +662,10 @@ def markdown_report(runs: list[dict]) -> str:
         "Written by `perf/loadtimes.py report --markdown`; the raw runs are "
         "`history.jsonl` beside this file.",
         "",
-        "Milliseconds. Pages, assets and revalidation are server time (request sent "
-        "to first byte); page loads are wall time for the HTML and everything it "
+        "Milliseconds. Pages, assets and revalidation are the handler's own work: "
+        "time to first byte minus the run's network round trip, measured on "
+        "`/version`, which does no work. Page loads are wall time for the HTML and "
+        "everything it "
         "loads. **▲** marks a latest value well above the median "
         f"(more than {FLAG_RATIO:.2f}× and {FLAG_MIN_MS:.0f} ms).",
         "",
@@ -680,7 +723,7 @@ def report(args: argparse.Namespace) -> int:
         print(f"no runs recorded for {base} in {HISTORY}")
         return 1
     if args.slowest:
-        print_slowest(runs[-1]["results"], 25)
+        print_slowest(runs[-1], 25)
         return 0
 
     if args.markdown:
@@ -694,7 +737,8 @@ def report(args: argparse.Namespace) -> int:
                 or k.split()[-1] == args.only]
     headers = ["check"] + [r["ts"][5:16].replace("T", " ") for r in runs]
     rows = [[short(k, 52)] + [fmt_ms(pr.get(k)) for pr in per_run] for k in keys]
-    print("ms — page/asset/revalidate: server time; pageload: wall time")
+    print("ms — page/asset/revalidate: net (handler work, round trip removed); "
+          "pageload: wall time")
     print("versions: " + "  ".join(f"{r['ts'][5:10]}={r.get('version') or '?'}" for r in runs))
     print()
     table(headers, rows, set(range(1, len(headers))))
