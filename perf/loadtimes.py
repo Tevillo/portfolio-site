@@ -23,6 +23,9 @@ What is measured, and why each one:
               alone. See `rtt` below.
   asset       Each rendition kind (thumb, preview, face, ...) fetched cold, as a
               first visit would.
+  Any page, asset or revalidation whose net time is over SNAPPY_MS (100 ms, the
+  usual limit for a response to feel instant) is marked `slow`.
+
   revalidate  The same assets fetched again with If-None-Match, which is what a
               browser does once its cached copy is past max-age. Should be a
               cheap 304; when it is not, the handler is doing real work before
@@ -101,6 +104,19 @@ BROWSER_CONNECTIONS = 6
 # so a 3 ms page going to 5 ms does not read as a regression.
 FLAG_RATIO = 1.25
 FLAG_MIN_MS = 20.0
+
+# The limit for feeling instant. About 100 ms is the long-standing rule of thumb
+# (Card, Miller, Nielsen): a response inside it reads as immediate, and past it
+# people notice they are waiting. Checked against this site: /about at ~270 ms
+# of handler work was a wait you could feel, and at ~6 ms it is not.
+#
+# Applied to `net`, the handler's own work, because that is the part the site
+# controls. A visitor's network adds its own round trips on top (from GitHub's
+# runners, ~100 ms for a fresh connection), and a limit on the whole request
+# would mark every page from there and none from the LAN. Not applied to full
+# page loads: images arriving over the visitor's connection are a different
+# kind of wait.
+SNAPPY_MS = 100.0
 
 
 # ----------------------------------------------------------------- fetching
@@ -528,13 +544,13 @@ def print_run(record: dict, previous: dict | None) -> None:
         for r in pages:
             b = before.get(r["id"])
             rows.append([
-                r["area"], r["path"], fmt_ms(net_ms(r, rtt)), fmt_ms(r["server_ms"]),
-                fmt_ms(r["total_ms"]), fmt_ms(r["first_ms"]),
+                r["area"], r["path"], fmt_ms(net_ms(r, rtt)), feel(net_ms(r, rtt)),
+                fmt_ms(r["server_ms"]), fmt_ms(r["total_ms"]), fmt_ms(r["first_ms"]),
                 f"{r['samples'][0]['size'] // 1024}K", err(r),
                 fmt_delta(net_ms(r, rtt), b and net_ms(b, rtt_before)),
             ])
-        table(["area", "path", "net", "server", "total", "first", "size", "", "Δ net"],
-              rows, {2, 3, 4, 5, 6})
+        table(["area", "path", "net", "feel", "server", "total", "first", "size", "", "Δ net"],
+              rows, {2, 4, 5, 6, 7})
 
     for kind, title in (
         ("asset", "Assets — cold fetch, median over the sampled files of each kind"),
@@ -552,10 +568,12 @@ def print_run(record: dict, previous: dict | None) -> None:
             was = [net_ms(before[r["id"]], rtt_before) for r in these if r["id"] in before]
             rows.append([
                 k, str(len(these)), fmt_ms(net), fmt_ms(net_ms(worst, rtt)),
-                short(worst["path"]), "ERR" if any(r["errors"] for r in these) else "",
+                feel(net_ms(worst, rtt)), short(worst["path"]),
+                "ERR" if any(r["errors"] for r in these) else "",
                 fmt_delta(net, median(was) if was else None),
             ])
-        table(["kind", "n", "net", "worst", "worst file", "", "Δ net"], rows, {1, 2, 3})
+        table(["kind", "n", "net", "worst", "feel", "worst file", "", "Δ net"],
+              rows, {1, 2, 3})
 
     loads = [r for r in res if r["kind"] == "pageload"]
     if loads:
@@ -573,6 +591,15 @@ def print_run(record: dict, previous: dict | None) -> None:
               rows, {1, 2, 3, 4})
 
     print_slowest(record, 8)
+    slow = [r for r in res if r["kind"] in ("page", "asset", "revalidate")
+            and net_ms(r, rtt) > SNAPPY_MS]
+    print(f"\nSnappy limit {SNAPPY_MS:.0f} ms of handler work: ", end="")
+    if slow:
+        print(f"{len(slow)} over it")
+        for r in sorted(slow, key=lambda r: -r["server_ms"]):
+            print(f"  {fmt_ms(net_ms(r, rtt)):>5} ms  {r['id']}")
+    else:
+        print("everything is under it")
     errors = [r for r in res if r["errors"]]
     if errors:
         print("\nErrors")
@@ -587,6 +614,11 @@ def print_slowest(run: dict, n: int) -> None:
     single.sort(key=lambda r: r["server_ms"], reverse=True)
     print(f"\nSlowest {n} single requests by handler time (net)")
     table(["net", "check"], [[fmt_ms(net_ms(r, rtt)), r["id"]] for r in single[:n]], {0})
+
+
+def feel(net: float) -> str:
+    """The snappy-limit mark: `slow` past SNAPPY_MS of handler work."""
+    return "slow" if net > SNAPPY_MS else ""
 
 
 def err(r: dict) -> str:
@@ -666,7 +698,9 @@ def markdown_report(runs: list[dict]) -> str:
         "time to first byte minus the run's network round trip, measured on "
         "`/version`, which does no work. Page loads are wall time for the HTML and "
         "everything it "
-        "loads. **▲** marks a latest value well above the median "
+        f"loads. **slow** marks a latest value over {SNAPPY_MS:.0f} ms of handler work, the "
+        "usual limit for a response to feel instant (pages, assets and revalidation "
+        "only). **▲** marks a latest value well above the median "
         f"(more than {FLAG_RATIO:.2f}× and {FLAG_MIN_MS:.0f} ms).",
         "",
     ]
@@ -690,8 +724,10 @@ def markdown_report(runs: list[dict]) -> str:
             latest = values[-1]
             mid = median(present)
             flag = ""
+            if kind != "pageload" and latest is not None and latest > SNAPPY_MS:
+                flag += " **slow**"
             if latest is not None and latest > mid * FLAG_RATIO and latest - mid > FLAG_MIN_MS:
-                flag = " ▲"
+                flag += " ▲"
             name = urllib.parse.unquote(k.split(maxsplit=1)[1]).replace("|", "\\|")
             lines.append(
                 f"| `{name}` | {fmt_ms(latest)}{flag} | {fmt_ms(mid)} | "
