@@ -38,21 +38,26 @@ step() { printf '\n== %s\n' "$*"; }
 put() { cp -p "$1" "$2.tmp" && mv -f "$2.tmp" "$2"; }
 
 install() {
-    # A binary from a newer system can need a newer glibc than this one has.
-    # Any unknown subcommand prints its usage, so that proves it runs.
-    local out
-    out="$("$1" help 2>&1 || true)"
-    if [[ "$out" != *"usage:"* ]]; then
-        echo "error: $1 does not run on this machine. It said:" >&2
-        printf '%s\n' "${out:-(nothing)}" | head -5 >&2
-        exit 1
-    fi
     if cmp -s "$1" "$live"; then
         echo "already live; nothing to deploy"
         exit 0
     fi
+    # Run and install a fresh local copy, never the staged file itself: the
+    # desktop wrote that one over NFS, and the NFS server keeps a file it
+    # wrote open for a while after, so executing it fails "Text file busy".
+    local new="$live.new" out
+    cp -p "$1" "$new"
+    # A binary from a newer system can need a newer glibc than this one has.
+    # Any unknown subcommand prints its usage, so that proves it runs.
+    out="$("$new" help 2>&1 || true)"
+    if [[ "$out" != *"usage:"* ]]; then
+        rm -f "$new"
+        echo "error: $1 does not run on this machine. It said:" >&2
+        printf '%s\n' "${out:-(nothing)}" | head -5 >&2
+        exit 1
+    fi
     put "$live" "$prev"
-    put "$1" "$live"
+    mv -f "$new" "$live"
     echo "installed $1"
 }
 
