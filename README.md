@@ -1,72 +1,72 @@
 # Load times
 
-2 runs against https://paulborrego.com, 2026-12-17 16:28 to 2026-12-17 16:32 UTC. Written by `perf/loadtimes.py report --markdown`; the raw runs are `history.jsonl` beside this file.
+3 runs against https://paulborrego.com, 2026-12-17 16:28 to 2026-12-17 17:08 UTC. Written by `perf/loadtimes.py report --markdown`; the raw runs are `history.jsonl` beside this file.
 
-Milliseconds. Pages, assets and revalidation are server time (request sent to first byte); page loads are wall time for the HTML and everything it loads. **▲** marks a latest value well above the median (more than 1.25× and 20 ms).
+Milliseconds. Pages, assets and revalidation are the handler's own work: time to first byte minus the run's network round trip, measured on `/version`, which does no work. Page loads are wall time for the HTML and everything it loads. **slow** marks a latest value over 100 ms of handler work, the usual limit for a response to feel instant (pages, assets and revalidation only). **▲** marks a latest value well above the median (more than 1.25× and 20 ms).
 
 ## Pages
 
 | check | latest | median | best | worst | trend |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `/` | 54 | 203 | 54 | 352 | `█▁` |
-| `/about` | 45 | 197 | 45 | 349 | `█▁` |
-| `/all` | 117 | 111 | 106 | 117 | `▁▂` |
-| `/nether` | 44 | 37 | 29 | 44 | `▁▆` |
-| `/nether/Buy Guide` | 46 | 40 | 33 | 46 | `▁▅` |
-| `/nether/graph` | 51 | 46 | 40 | 51 | `▁▄` |
-| `/notify` | 41 | 34 | 27 | 41 | `▁▆` |
-| `/people` | 40 | 34 | 28 | 40 | `▁▆` |
-| `/people/Aden L` | 55 | 49 | 43 | 55 | `▁▄` |
-| `/people/Joel` | 52 | 46 | 39 | 52 | `▁▄` |
-| `/people/Seve` | 81 | 74 | 68 | 81 | `▁▃` |
-| `/portfolio/misc` | 68 | 190 | 68 | 313 | `█▁` |
-| `/portfolio/pastel` | 52 | 180 | 52 | 308 | `█▁` |
-| `/portfolio/wedding` | 53 | 180 | 53 | 307 | `█▁` |
-| `/recent` | 68 | 59 | 50 | 68 | `▁▅` |
-| `/robots.txt` | 40 | 33 | 26 | 40 | `▁▆` |
-| `/roll/2023/First-Outing` | 42 | 36 | 30 | 42 | `▁▅` |
-| `/roll/2025/outgoing/35mm/botanical_and_fun/positive` | 43 | 36 | 29 | 43 | `▁▆` |
-| `/roll/2026/zoo-with-fam` | 43 | 37 | 30 | 43 | `▁▅` |
-| `/share` | 40 | 34 | 27 | 40 | `▁▆` |
-| `/share/status` | 43 | 36 | 30 | 43 | `▁▅` |
-| `/sitemap.xml` | 102 | 208 | 102 | 314 | `█▁` |
-| `/version` | 39 | 33 | 26 | 39 | `▁▆` |
-| `/work` | 55 | 46 | 36 | 55 | `▁▆` |
-| `/work/eliana-grad` | 75 | 67 | 58 | 75 | `▁▄` |
+| `/` | 16 | 16 | 15 | 326 | `█▁▁` |
+| `/about` | 9.9 | 9.9 | 5.8 | 323 | `█▁▁` |
+| `/all` | 80 | 80 | 78 | 80 | `▁▁▁` |
+| `/nether` | 7.2 | 4.7 | 3.4 | 7.2 | `▁▃█` |
+| `/nether/Buy Guide` | 7.1 | 7.1 | 6.8 | 7.3 | `▁▂▁` |
+| `/nether/graph` | 13 | 13 | 12 | 14 | `▂▁▁` |
+| `/notify` | 1.8 | 1.4 | 1.2 | 1.8 | `▁▂▅` |
+| `/people` | 2.0 | 1.6 | 1.2 | 2.0 | `▄▁▇` |
+| `/people/Aden L` | 17 | 17 | 16 | 17 | `▁▁▁` |
+| `/people/Joel` | 14 | 13 | 13 | 14 | `▁▁▁` |
+| `/people/Seve` | 40 | 42 | 40 | 42 | `▁▁▁` |
+| `/portfolio/misc` | 32 | 32 | 29 | 287 | `█▁▁` |
+| `/portfolio/pastel` | 15 | 15 | 13 | 282 | `█▁▁` |
+| `/portfolio/wedding` | 15 | 15 | 14 | 281 | `█▁▁` |
+| `/recent` | 29 | 29 | 24 | 29 | `▁▃▃` |
+| `/robots.txt` | 1.0 | 0.5 | 0.4 | 1.0 | `▁▁▅` |
+| `/roll/2023/First-Outing` | 3.3 | 3.3 | 2.9 | 3.6 | `▄▁▃` |
+| `/roll/2025/outgoing/35mm/botanical_and_fun/positive` | 5.0 | 3.6 | 3.3 | 5.0 | `▁▁▆` |
+| `/roll/2026/zoo-with-fam` | 4.7 | 4.0 | 3.9 | 4.7 | `▁▁▃` |
+| `/share` | 2.3 | 1.3 | 1.2 | 2.3 | `▁▁█` |
+| `/share/status` | 4.5 | 3.5 | 3.5 | 4.5 | `▁▁▄` |
+| `/sitemap.xml` | 63 | 63 | 63 | 288 | `█▁▁` |
+| `/version` | 0.9 | 0.0 | 0.0 | 0.9 | `▁▁▇` |
+| `/work` | 18 | 16 | 10 | 18 | `▁▆▇` |
+| `/work/eliana-grad` | 37 | 36 | 32 | 37 | `▁▂▂` |
 
 ## Full page loads
 
 | check | latest | median | best | worst | trend |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `/` | 657 | 731 | 657 | 804 | `▃▁` |
-| `/about` | 464 | 563 | 464 | 661 | `▅▁` |
-| `/all` | 953 | 843 | 734 | 953 | `▁▄` |
-| `/nether` | 324 | 288 | 252 | 324 | `▁▄` |
-| `/people` | 664 | 563 | 462 | 664 | `▁▅` |
-| `/people/Aden L` | 813 | 696 | 579 | 813 | `▁▅` |
-| `/portfolio/misc` | 756 | 818 | 756 | 879 | `▃▁` |
-| `/recent` | 817 | 709 | 601 | 817 | `▁▅` |
-| `/roll/2023/First-Outing` | 822 | 696 | 570 | 822 | `▁▅` |
-| `/work` | 445 | 379 | 314 | 445 | `▁▅` |
+| `/` | 938 | 804 | 657 | 938 | `▃▁▅` |
+| `/about` | 621 | 621 | 464 | 661 | `▅▁▄` |
+| `/all` | 1334 ▲ | 953 | 734 | 1334 | `▁▃█` |
+| `/nether` | 491 ▲ | 324 | 252 | 491 | `▁▃█` |
+| `/people` | 939 ▲ | 664 | 462 | 939 | `▁▄█` |
+| `/people/Aden L` | 1153 ▲ | 813 | 579 | 1153 | `▁▄█` |
+| `/portfolio/misc` | 1134 ▲ | 879 | 756 | 1134 | `▂▁▆` |
+| `/recent` | 1192 ▲ | 817 | 601 | 1192 | `▁▃█` |
+| `/roll/2023/First-Outing` | 1164 ▲ | 822 | 570 | 1164 | `▁▄█` |
+| `/work` | 699 ▲ | 445 | 314 | 699 | `▁▃█` |
 
 ## Assets, by kind
 
 | check | latest | median | best | worst | trend |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `face` | 40 | 33 | 27 | 40 | `▁▆` |
-| `image` | 41 | 34 | 27 | 41 | `▁▆` |
-| `preview` | 40 | 34 | 27 | 40 | `▁▆` |
-| `static` | 40 | 34 | 27 | 40 | `▁▆` |
-| `thumb` | 40 | 33 | 27 | 40 | `▁▆` |
+| `face` | 1.8 | 0.7 | 0.7 | 1.8 | `▁▁█` |
+| `image` | 2.2 | 1.5 | 1.4 | 2.2 | `▁▁▆` |
+| `preview` | 1.9 | 1.1 | 0.9 | 1.9 | `▃▁█` |
+| `static` | 2.2 | 1.2 | 1.2 | 2.2 | `▁▁█` |
+| `thumb` | 1.9 | 0.9 | 0.6 | 1.9 | `▂▁█` |
 
 ## Revalidation (304), by kind
 
 | check | latest | median | best | worst | trend |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `face` | 40 | 33 | 27 | 40 | `▁▆` |
-| `image` | 40 | 33 | 27 | 40 | `▁▆` |
-| `preview` | 40 | 33 | 27 | 40 | `▁▆` |
-| `thumb` | 40 | 33 | 27 | 40 | `▁▆` |
+| `face` | 1.4 | 0.8 | 0.6 | 1.4 | `▂▁█` |
+| `image` | 0.9 | 0.6 | 0.4 | 0.9 | `▃▁▅` |
+| `preview` | 1.4 | 0.7 | 0.5 | 1.4 | `▂▁█` |
+| `thumb` | 1.7 | 0.7 | 0.5 | 1.7 | `▂▁█` |
 
 ## Deploys seen
 
