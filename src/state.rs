@@ -6,6 +6,8 @@ use crate::notify::RateLimiter;
 use crate::people::{self, Person};
 use crate::portfolio::{self, Section};
 use crate::tags::{self, TagIndex};
+use crate::treecache::TreeCache;
+use crate::views::FolderGroup;
 
 #[derive(Clone)]
 pub struct AppState(Arc<Inner>);
@@ -28,6 +30,8 @@ struct Inner {
     sections: DbCache<Vec<Section>>,
     /// Throttles `/archive?k=` attempts per client address.
     archive_limiter: RateLimiter,
+    /// `/all`'s folders, walked again when a folder or the database changes.
+    all_groups: TreeCache<Vec<FolderGroup>>,
 }
 
 impl AppState {
@@ -49,6 +53,7 @@ impl AppState {
             people: DbCache::default(),
             sections: DbCache::default(),
             archive_limiter: RateLimiter::new(),
+            all_groups: TreeCache::default(),
         }))
     }
 
@@ -95,6 +100,11 @@ impl AppState {
     pub async fn portfolio_sections(&self) -> Option<anyhow::Result<Arc<Vec<Section>>>> {
         let db = self.0.db_path.as_ref()?;
         Some(self.0.sections.get(db, portfolio::list_sections).await)
+    }
+
+    /// The cached `/all` folder list; see [`TreeCache`].
+    pub fn all_groups(&self) -> &TreeCache<Vec<FolderGroup>> {
+        &self.0.all_groups
     }
 
     pub fn nether_root(&self) -> &PathBuf {

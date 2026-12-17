@@ -3164,6 +3164,34 @@ async fn a_job_serves_its_jpegs_and_never_its_raws() {
     }
 }
 
+/// `/all` is cached, so the cache has to notice a change to the tree: a
+/// photo added to a folder, a photo removed, and a new folder.
+#[tokio::test]
+async fn the_cached_all_page_follows_the_tree() {
+    let f = fixture();
+    let first = body_string(get(&f.router, "/all").await).await;
+    assert!(first.contains("2024/roll.jpg"), "{first}");
+    assert!(!first.contains("added.jpg"));
+
+    let jpeg = |rel: &str| {
+        image::RgbImage::from_pixel(16, 16, image::Rgb([1, 2, 3]))
+            .save(f.photos.join(rel))
+            .unwrap()
+    };
+    jpeg("2024/added.jpg");
+    let added = body_string(get(&f.router, "/all").await).await;
+    assert!(added.contains("2024/added.jpg"), "a new photo was missed: {added}");
+
+    std::fs::remove_file(f.photos.join("2024/added.jpg")).unwrap();
+    let removed = body_string(get(&f.router, "/all").await).await;
+    assert!(!removed.contains("added.jpg"), "a removed photo stayed: {removed}");
+
+    std::fs::create_dir_all(f.photos.join("2025/fresh")).unwrap();
+    jpeg("2025/fresh/one.jpg");
+    let folder = body_string(get(&f.router, "/all").await).await;
+    assert!(folder.contains("2025/fresh/one.jpg"), "a new folder was missed: {folder}");
+}
+
 /// An unauthenticated work download is refused, and a refusal is not a
 /// delivery — logging it would tell the owner a client collected photos
 /// they never received.

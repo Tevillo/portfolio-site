@@ -403,7 +403,7 @@ pub const ABOUT_SECTIONS: &[(&str, &[&str], Option<(&str, &str)>)] = &[
         "Photography Work",
         &[
             "Event and Portrait photographer. Studied photography at Trinity University with a focus on film. Able to shoot, process, and digitize film for your events upon request for a more authentic and unique feel. Also proficient in digital and more than willing to do so.",
-            "If you have worked with me and are looking for your photos, go to the \"Work\" tab. To download, use the password I gave you and you can download the final images or just all images in general. If you choose to download all of the images and in their RAW format be prepared to wait for a while as it is usually a lot of data to process.",
+            "If you have worked with me and are looking for your photos, go to the \"Work\" tab. To download, use the password I gave you and you can download the final images or just all images in general.",
             "Based in San Antonio, TX",
             "\nFor questions, bookings, or anything else, email me at borregopaulj@gmail.com.",
         ],

@@ -12,6 +12,7 @@ mod share;
 mod state;
 mod tags;
 mod thumbs;
+mod treecache;
 mod views;
 mod work;
 
@@ -34,7 +35,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
@@ -161,6 +162,20 @@ async fn serve() -> Result<()> {
     }
 
     let state = AppState::new(photos_root, cache_root, data_root, db_path, nether_root);
+
+    // Fill the caches the first visitors would otherwise pay for (the tag
+    // index, and the tree walk behind /all), in the background so the server
+    // starts answering at once.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let start = std::time::Instant::now();
+            if let Err(status) = handlers::all_groups(&state).await {
+                warn!(%status, "warming /all failed");
+            }
+            info!(elapsed = ?start.elapsed(), "caches warm");
+        });
+    }
 
     let app = build_router(state, static_dir)
         // HTML/CSS/JS go out compressed; the default predicate already skips

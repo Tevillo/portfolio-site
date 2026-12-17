@@ -783,12 +783,27 @@ fn people_unavailable_response() -> Response {
         .into_response()
 }
 
+/// `/all`: every roll on one page. Walking the whole tree is nearly all of its
+/// cost, so the walk is cached until a folder or the database changes; see
+/// [`crate::treecache`].
 pub async fn all_photos(State(state): State<AppState>) -> Response {
-    let index = state.tag_index().await;
-    match walk_groups(state.photos_root(), "", ThumbKind::Grid, false, None, &index).await {
-        Ok(groups) => views::all_photos_page(&fold_favs_into_rolls(groups)).into_response(),
+    match all_groups(&state).await {
+        Ok(groups) => views::all_photos_page(&groups).into_response(),
         Err(status) => status.into_response(),
     }
+}
+
+/// `/all`'s folders, from the cache or a fresh walk.
+pub(crate) async fn all_groups(state: &AppState) -> Result<Arc<Vec<FolderGroup>>, StatusCode> {
+    let index = state.tag_index().await;
+    let root = state.photos_root();
+    state
+        .all_groups()
+        .get(root, index.clone(), || async {
+            let groups = walk_groups(root, "", ThumbKind::Grid, false, None, &index).await?;
+            Ok(fold_favs_into_rolls(groups))
+        })
+        .await
 }
 
 /// `/roll/<folder>` — one folder's photographs, and nothing else.
