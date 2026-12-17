@@ -74,12 +74,11 @@ first — the same ranking the portfolio uses — then by filename. Unrated coun
 as zero stars. Ratings come from the database, so they need `./build.sh --db-only`
 before the page reflects them; with no database the order is plain filename.
 
-**What counts as a file.** JPEGs are `.jpg`/`.jpeg`. RAWs are `cr2 cr3 nef nrw
-arw raf dng orf rw2 pef srw x3f raw rwl iiq 3fr`, plus `psd`/`psb` and
-`tif`/`tiff` — a layered or scan master is the source-of-truth file a client
-wants next to a retouched export, so it ships in the RAW archive. Anything else (sidecars, `.DS_Store`) is ignored
-everywhere. Dotfiles are skipped, which is why `.password` never lands in an
-archive.
+**What counts as a file.** Only JPEGs (`.jpg`/`.jpeg`) are delivered. RAWs,
+PSDs and TIFFs can sit in the job folder, but they are never shown, counted or
+downloadable: hand those over in person. Anything else (sidecars,
+`.DS_Store`) is ignored too. Dotfiles are skipped, which is why `.password`
+never lands in an archive.
 
 ### 3. Name it — `title.txt`
 
@@ -161,16 +160,19 @@ step 6.
 
 ### 6. Prebuild the archives
 
+`./build.sh` does this for every job (its warm step runs `prebuild --all`). To
+do one job by hand:
+
 ```
 ./portfolio-site prebuild marisol-sam-wedding
 # or, for every job:
 ./portfolio-site prebuild --all
 ```
 
-Builds all nine archives (3 scopes × 3 kinds) so the client's first download
-click streams a finished file rather than waiting on a zip of several gigabytes.
-Prints size and time per combination; combinations with no files (a job with no
-RAWs, say) are skipped rather than failed.
+Builds the three JPEG archives (all, edited, original) so the client's first
+download click streams a finished file rather than waiting on a zip. Prints
+size and time per archive; a scope with no JPEGs (a job with no `original/`,
+say) is skipped rather than failed.
 
 Safe to run against a live server: archives are written to a temp file and
 renamed, so the server only ever sees a complete one.
@@ -179,18 +181,15 @@ renamed, so the server only ever sees a complete one.
 
 ## How the pieces work
 
-### Download scopes and kinds
+### Download scopes
 
-The panel offers three rows × three buttons:
+The panel offers three rows, each one zip of JPEGs:
 
-| | JPEG | RAW | Both |
-|---|---|---|---|
-| **Download all** | every JPEG | every RAW | one merged archive |
-| **Download edited** | JPEGs under an `edited/` segment | RAWs under one | both |
-| **Download original** | JPEGs under an `original/` segment | RAWs under one | both |
-
-"Both" is a single merged archive rather than two downloads, because a browser
-firing two at once is unreliable on mobile.
+| | |
+|---|---|
+| **Download all** | every JPEG |
+| **Download edited** | JPEGs under an `edited/` segment |
+| **Download original** | JPEGs under an `original/` segment |
 
 Each archive preserves the job's folder structure, so the client unzips into the
 same `digital/edited/…` layout they saw on the page.
@@ -198,13 +197,14 @@ same `digital/edited/…` layout they saw on the page.
 ### The zip cache
 
 ```
-cache/work/<job>-<scope>-<kind>.zip
+cache/work/<job>-<scope>.zip
 ```
 
 Freshness is by mtime: an archive older than the newest file it contains is
 rebuilt on request, otherwise it is streamed as-is. So **adding or replacing a
 photograph invalidates the archives automatically** — but the next client to
-click pays the rebuild. Re-run `prebuild` after changing a job's contents.
+click pays the rebuild. `./build.sh` re-runs `prebuild` for you; `warm --prune`
+also deletes archives for jobs that no longer exist.
 
 The cache is disposable; deleting it costs only the rebuild time.
 

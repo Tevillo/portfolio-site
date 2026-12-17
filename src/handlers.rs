@@ -13,7 +13,7 @@ use tokio_util::io::ReaderStream;
 use tracing::warn;
 
 use crate::audit;
-use crate::work::{self, DownloadKind, Scope};
+use crate::work::{self, Scope};
 use crate::paths::{
     PathError, is_jpeg, is_skipped_dir, join_rel, leading_year, mtime_secs, parent_rel,
     safe_resolve, walk_visible_photos,
@@ -1856,7 +1856,6 @@ pub async fn work_index(State(state): State<AppState>) -> Response {
                 .map(|rel| format!("/preview/{}", encode_path(rel))),
             name: j.name,
             jpeg_count: j.jpeg_count,
-            raw_count: j.raw_count,
         })
         .collect();
     views::work_index_page("Work", &entries).into_response()
@@ -2036,7 +2035,7 @@ async fn render_work_page(
                     // `download_action`, not `jpg_download_url`: this route
                     // is a POST (auth rides on the job cookie), so it drives
                     // the lightbox's form-submitting Download button rather
-                    // than its GET JPG/RAW menu. `None` pre-auth, which hides
+                    // than its GET download menu. `None` pre-auth, which hides
                     // the button. See `views::ImageEntry::download_action`.
                     download_action: if authorized {
                         Some(format!(
@@ -2048,9 +2047,8 @@ async fn render_work_page(
                         None
                     },
                     // The GET download menu belongs to the archive galleries;
-                    // a work photo has no GET route to offer, per-JPEG or
-                    // per-RAW. The bulk bar's RAW column is the only way to a
-                    // raw file here.
+                    // a work photo has no GET route to offer. Jobs deliver
+                    // JPEGs only, so there is no raw sibling either.
                     jpg_download_url: String::new(),
                     raw_download_url: None,
                     name: views::humanize(&p.name),
@@ -2186,7 +2184,8 @@ pub async fn work_auth(
         .unwrap()
 }
 
-/// Bulk download: POST /work/:name/download with form field `kind=jpeg|raw`.
+/// Bulk download: POST /work/:name/download with form field
+/// `scope=all|edited|original`. Jobs deliver JPEGs only.
 /// Auth comes from the path-scoped cookie set by `work_auth`; this handler
 /// never accepts a password directly. Streams the cached zip on success.
 pub async fn work_download(
@@ -2199,10 +2198,6 @@ pub async fn work_download(
         return StatusCode::NOT_FOUND.into_response();
     }
     let form = parse_urlencoded(&body);
-    let kind = match form.get("kind").and_then(|s| DownloadKind::parse(s)) {
-        Some(k) => k,
-        None => return StatusCode::BAD_REQUEST.into_response(),
-    };
     let scope = match form.get("scope").and_then(|s| Scope::parse(s)) {
         Some(s) => s,
         None => return StatusCode::BAD_REQUEST.into_response(),
@@ -2216,7 +2211,6 @@ pub async fn work_download(
         state.cache_root().clone(),
         name.clone(),
         scope,
-        kind,
         state.tag_index().await,
     )
     .await
@@ -2236,13 +2230,8 @@ pub async fn work_download(
             .await;
         }
     };
-    let attach = format!(
-        "{}-{}-{}.zip",
-        work::sanitize_filename(&name),
-        scope.slug(),
-        kind.slug()
-    );
-    let rec = audit::Download::work_zip(name.clone(), scope.slug(), kind.slug(), attach.clone());
+    let attach = work::zip_file_name(&name, scope);
+    let rec = audit::Download::work_zip(name.clone(), scope.slug(), attach.clone());
     stream_and_log(&state, &zip_path, "application/zip", &attach, rec).await
 }
 
@@ -2261,9 +2250,9 @@ pub async fn work_file_download(
     if !is_valid_work_subpath(&subpath) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    // Only allow the extensions a job page actually links to.
+    // Jobs deliver JPEGs only; raws are handed over in person.
     let basename = subpath.rsplit('/').next().unwrap_or("");
-    if !(is_jpeg(basename) || work::is_raw_name(basename)) {
+    if !is_jpeg(basename) {
         return StatusCode::NOT_FOUND.into_response();
     }
 
@@ -2281,13 +2270,8 @@ pub async fn work_file_download(
     if !allowed(&*state.tag_index().await, &canon, Audience::Public) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let mime = if is_jpeg(basename) {
-        "image/jpeg"
-    } else {
-        "application/octet-stream"
-    };
     let rec = audit::Download::work_file(name.clone(), subpath.clone());
-    stream_and_log(&state, &path, mime, basename, rec).await
+    stream_and_log(&state, &path, "image/jpeg", basename, rec).await
 }
 
 fn is_valid_work_subpath(s: &str) -> bool {

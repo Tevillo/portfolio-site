@@ -3051,11 +3051,11 @@ async fn wrong_work_passwords_are_counted_and_right_ones_are_not() {
 }
 
 /// The full client path: unlock the job, take the zip, take a single file.
-/// Both land in the log, and the zip carries the scope and kind — "they
-/// took the JPEGs but never the RAWs" is the answer the work report exists
+/// Both land in the log, and the zip carries its scope — "they took the
+/// edited set but never the originals" is the answer the work report exists
 /// to give, and it is unrecoverable if only a count is stored.
 #[tokio::test]
-async fn served_work_downloads_record_their_scope_and_kind() {
+async fn served_work_downloads_record_their_scope() {
     let f = fixture();
     let unlocked = post(&f.router, "/work/smith/auth", "password=hunter2").await;
     assert_eq!(unlocked.status(), StatusCode::SEE_OTHER);
@@ -3088,7 +3088,7 @@ async fn served_work_downloads_record_their_scope_and_kind() {
         }
     };
 
-    let zip = with_cookie("/work/smith/download", "kind=jpeg&scope=edited").await;
+    let zip = with_cookie("/work/smith/download", "scope=edited").await;
     assert_eq!(zip.status(), StatusCode::OK);
     let one = with_cookie("/work/smith/file/edited/A.jpg", "").await;
     assert_eq!(one.status(), StatusCode::OK);
@@ -3103,13 +3103,74 @@ async fn served_work_downloads_record_their_scope_and_kind() {
     assert!(lines[1].contains(r#""path":"edited/A.jpg""#), "{}", lines[1]);
 }
 
+/// Jobs deliver JPEGs only; raws are handed over in person. A RAW sitting
+/// beside a JPEG in a job is not counted, not mentioned, not in the zip and
+/// not downloadable on its own, even with the password.
+#[tokio::test]
+async fn a_job_serves_its_jpegs_and_never_its_raws() {
+    let f = fixture();
+    std::fs::write(f.photos.join("work/smith/edited/A.CR2"), b"raw").unwrap();
+    std::fs::write(f.photos.join("work/smith/edited/A.psd"), b"master").unwrap();
+
+    let index = body_string(get(&f.router, "/work").await).await;
+    assert!(index.contains("1 JPEG"), "{index}");
+    assert!(!index.contains("RAW"), "the index mentions raws: {index}");
+
+    let unlocked = post(&f.router, "/work/smith/auth", "password=hunter2").await;
+    let cookie = unlocked
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .expect("auth issued a cookie")
+        .to_string();
+    let send = |method: &str, uri: &str, form: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::COOKIE, cookie.clone())
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_string()))
+            .unwrap()
+    };
+
+    let page = body_string(
+        f.router.clone().oneshot(send("GET", "/work/smith", "")).await.unwrap(),
+    )
+    .await;
+    assert!(page.contains("JPEG (1)"), "{page}");
+    assert!(!page.contains("RAW") && !page.contains("Both ("), "the page offers raws: {page}");
+
+    let zip = f
+        .router
+        .clone()
+        .oneshot(send("POST", "/work/smith/download", "scope=all"))
+        .await
+        .unwrap();
+    assert_eq!(zip.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(zip.into_body(), usize::MAX).await.unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
+    let names: Vec<&str> = archive.file_names().collect();
+    assert_eq!(names, ["edited/A.jpg"]);
+
+    for raw in ["edited/A.CR2", "edited/A.psd"] {
+        let resp = f
+            .router
+            .clone()
+            .oneshot(send("POST", &format!("/work/smith/file/{raw}"), ""))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{raw} was served");
+    }
+}
+
 /// An unauthenticated work download is refused, and a refusal is not a
 /// delivery — logging it would tell the owner a client collected photos
 /// they never received.
 #[tokio::test]
 async fn refused_work_downloads_are_not_logged() {
     let f = fixture();
-    let resp = post(&f.router, "/work/smith/download", "kind=jpeg&scope=all").await;
+    let resp = post(&f.router, "/work/smith/download", "scope=all").await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     let resp = post(&f.router, "/work/smith/file/edited/A.jpg", "").await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);

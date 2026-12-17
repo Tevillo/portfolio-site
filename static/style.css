@@ -1359,22 +1359,14 @@ li.work-card a:focus-visible .work-name {
   font-variant-numeric: tabular-nums;
 }
 
-/* Derived from --muted rather than --border: --border is tuned to read against
-   the page, and at this size on the dark theme it disappeared entirely, so the
-   two counts ran together with nothing between them. */
-.work-count-sep {
-  color: var(--muted);
-  opacity: 0.55;
-}
-
 .work-card-go {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--muted);
-  /* Quiet at rest, full strength on hover — see below. Same reason as
-     `.work-count-sep` for not reaching for --border. */
+  /* Quiet at rest, full strength on hover — see below. Derived from --muted
+     rather than --border, which at this size on the dark theme disappears. */
   opacity: 0.6;
   transition: color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
 }
@@ -1568,14 +1560,12 @@ html[data-theme="dark"] .dl-error {
    nine filled accent buttons stacked down a page is nine competing primaries,
    and none of them ends up looking like the thing to press. */
 .dl-kinds {
-  /* Three equal tracks at a fixed group width, not three content-sized
-     buttons: the counts differ per row, and content sizing left the three
-     groups ragged down their left edge while the panel's right edge held them
-     in line. Equal thirds put every JPEG / RAW / Both button on the same
-     column in all three rows. */
+  /* A fixed width, not content-sized: the counts differ per row, and content
+     sizing left the buttons ragged down their left edge while the panel's
+     right edge held them in line. */
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: 22rem;
+  grid-template-columns: minmax(0, 1fr);
+  width: 8rem;
   max-width: 100%;
   justify-self: end;
   border: 1px solid var(--border);

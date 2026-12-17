@@ -39,7 +39,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
 use crate::thumbs::ThumbKind;
-use crate::work::{DownloadKind, Scope};
+use crate::work::Scope;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -57,8 +57,8 @@ async fn main() -> Result<()> {
             eprintln!("  portfolio-site [serve]               run the web server");
             eprintln!("  portfolio-site warm [--prune]        pre-generate every rendition for every photo");
             eprintln!("                                       (--prune also deletes cached renditions with no source)");
-            eprintln!("  portfolio-site prebuild <name>...    build all zip combos for one or more work items");
-            eprintln!("  portfolio-site prebuild --all        build all zip combos for every work item");
+            eprintln!("  portfolio-site prebuild <name>...    build the JPEG zips for one or more work items");
+            eprintln!("  portfolio-site prebuild --all        build the JPEG zips for every work item (warm does this too)");
             eprintln!("  portfolio-site recent show           print the folders currently marked recent");
             eprintln!("  portfolio-site recent set <dir>...   replace the recent set (paths relative to photos/)");
             eprintln!("  portfolio-site notify --dry-run      show what would be sent about the recent set");
@@ -448,7 +448,13 @@ async fn warm_cmd(args: &[String]) -> Result<()> {
 
     let faces = warm_faces(&photos_root, &cache_root).await;
 
+    // Every job's JPEG zips, so a download never builds one on request. They
+    // are small (a job's three come to a few GB at most) and each is skipped
+    // when already fresh.
+    prebuild_cmd(&["--all".to_string()]).await?;
+
     if prune {
+        prune_work_zips(&photos_root, &cache_root).await?;
         // Relative paths the server can serve; any cached rendition outside
         // this set is an orphan. Mirrors the `cache/<kind>/<rel>` layout that
         // `ensure_thumb` writes, so a cache file's rel maps 1:1 to a source rel.
@@ -815,9 +821,44 @@ async fn recent_cmd(args: &[String]) -> Result<()> {
     }
 }
 
+/// Delete every archive in `cache/work` that is not one of the current jobs'
+/// zips: a job that was removed, or a name from before work downloads were
+/// JPEG-only (`<job>-<scope>-raw.zip` and the like). Dotfiles are left alone,
+/// since `write_zip` builds into one before renaming it into place.
+async fn prune_work_zips(photos_root: &Path, cache_root: &Path) -> Result<()> {
+    let index = tags::load_for_cli(photos_root).await?;
+    let jobs = work::list_work(photos_root.to_path_buf(), index).await?;
+    let keep: HashSet<String> = jobs
+        .iter()
+        .flat_map(|j| {
+            [Scope::All, Scope::Edited, Scope::Original]
+                .map(|scope| work::zip_file_name(&j.name, scope))
+        })
+        .collect();
+    let Ok(read) = std::fs::read_dir(cache_root.join("work")) else {
+        return Ok(());
+    };
+    let (mut removed, mut freed) = (0, 0u64);
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !name.ends_with(".zip") || keep.contains(&name) {
+            continue;
+        }
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+            freed += size;
+        }
+    }
+    if removed > 0 {
+        println!("pruned {removed} stale work zip(s), {}", human_bytes(freed));
+    }
+    Ok(())
+}
+
 /// `portfolio-site prebuild <name>... | --all`
 ///
-/// Walks every (scope, kind) combination for the named work item(s) and
+/// Walks every scope (all, edited, original) for the named work item(s) and
 /// drives `work::build_or_get_zip` to either build the cached archive or
 /// confirm it's already fresh. Safe to run concurrently with a live server
 /// — `write_zip` writes to a temp file then renames, so the server only
@@ -847,50 +888,38 @@ async fn prebuild_cmd(args: &[String]) -> Result<()> {
     };
 
     let scopes = [Scope::All, Scope::Edited, Scope::Original];
-    // The Both button downloads a single merged archive, so prebuild it
-    // alongside the per-kind zips to keep the first click instant.
-    let kinds = [DownloadKind::Jpeg, DownloadKind::Raw, DownloadKind::Both];
-    let total_combos = scopes.len() * kinds.len();
 
     for name in &names {
         println!("prebuilding {name}");
-        let mut step = 0;
-        for &scope in &scopes {
-            for &kind in &kinds {
-                step += 1;
-                let label = format!("{}-{}", scope.slug(), kind.slug());
-                print!("  [{step}/{total_combos}] {label:<14} ");
-                std::io::stdout().flush().ok();
-                let start = std::time::Instant::now();
-                let result = work::build_or_get_zip(
-                    photos_root.clone(),
-                    cache_root.clone(),
-                    name.clone(),
-                    scope,
-                    kind,
-                    index.clone(),
-                )
-                .await;
-                match result {
-                    Ok(path) => {
-                        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                        println!(
-                            "ok in {:.1}s ({})",
-                            start.elapsed().as_secs_f32(),
-                            human_bytes(size)
-                        );
-                    }
-                    Err(e) => {
-                        // Empty scope/kind combos (e.g. a work item with no
-                        // RAW files) come back as this anyhow error; treat
-                        // them as a no-op rather than a hard failure so
-                        // --all keeps marching.
-                        let msg = format!("{e:#}");
-                        if msg.contains("no files for scope") {
-                            println!("skip (no files)");
-                        } else {
-                            println!("FAILED: {msg}");
-                        }
+        for (step, &scope) in scopes.iter().enumerate() {
+            print!("  [{}/{}] {:<9} ", step + 1, scopes.len(), scope.slug());
+            std::io::stdout().flush().ok();
+            let start = std::time::Instant::now();
+            let result = work::build_or_get_zip(
+                photos_root.clone(),
+                cache_root.clone(),
+                name.clone(),
+                scope,
+                index.clone(),
+            )
+            .await;
+            match result {
+                Ok(path) => {
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    println!(
+                        "ok in {:.1}s ({})",
+                        start.elapsed().as_secs_f32(),
+                        human_bytes(size)
+                    );
+                }
+                Err(e) => {
+                    // An empty scope (a job with no original JPEGs) comes back
+                    // as this error; a no-op, so --all keeps marching.
+                    let msg = format!("{e:#}");
+                    if msg.contains("no JPEGs for scope") {
+                        println!("skip (no JPEGs)");
+                    } else {
+                        println!("FAILED: {msg}");
                     }
                 }
             }
@@ -901,9 +930,8 @@ async fn prebuild_cmd(args: &[String]) -> Result<()> {
         let zip_dir = cache_root.join("work");
         let total: u64 = scopes
             .iter()
-            .flat_map(|&scope| kinds.iter().map(move |&kind| (scope, kind)))
-            .filter_map(|(scope, kind)| {
-                std::fs::metadata(zip_dir.join(work::zip_file_name(name, scope, kind))).ok()
+            .filter_map(|&scope| {
+                std::fs::metadata(zip_dir.join(work::zip_file_name(name, scope))).ok()
             })
             .map(|m| m.len())
             .sum();

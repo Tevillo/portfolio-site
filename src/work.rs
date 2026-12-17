@@ -11,11 +11,10 @@ use std::collections::HashMap;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-/// Extensions we treat as "raw" deliverables. Camera raws plus edit and
-/// scan masters (PSD/PSB/TIFF) — for photographers, the .psd or .tif next
-/// to a retouched .jpg is the source-of-truth file the client wants
-/// alongside the export. Anything else (sidecars like .xmp, .DS_Store, etc) is
-/// ignored when building the raw archive.
+/// Extensions of camera raws and edit or scan masters (PSD/PSB/TIFF). Work
+/// jobs deliver JPEGs only — raws are handed over in person — so these are
+/// never listed, counted or served from a job. The public galleries still use
+/// this list to offer a JPEG's raw sibling; see `handlers::scan_raw_siblings`.
 const RAW_EXTS: &[&str] = &[
     // Camera raws
     "cr2", "cr3", "nef", "nrw", "arw", "raf", "dng", "orf", "rw2", "pef", "srw", "x3f", "raw",
@@ -23,45 +22,6 @@ const RAW_EXTS: &[&str] = &[
     // Edit and scan masters
     "psd", "psb", "tif", "tiff",
 ];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum DownloadKind {
-    Jpeg,
-    Raw,
-    Both,
-}
-
-impl DownloadKind {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "jpeg" | "jpg" => Some(DownloadKind::Jpeg),
-            "raw" => Some(DownloadKind::Raw),
-            // "both" builds a single merged archive of every JPEG and RAW in
-            // the scope. The Both button submits this like any other kind so
-            // the client gets one download — a hidden-iframe trick firing two
-            // parallel downloads is unreliable on mobile browsers, which block
-            // multi-file downloads.
-            "both" => Some(DownloadKind::Both),
-            _ => None,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            DownloadKind::Jpeg => "jpeg",
-            DownloadKind::Raw => "raw",
-            DownloadKind::Both => "both",
-        }
-    }
-
-    fn matches(self, name: &str) -> bool {
-        match self {
-            DownloadKind::Jpeg => is_jpeg(name),
-            DownloadKind::Raw => is_raw_name(name),
-            DownloadKind::Both => is_jpeg(name) || is_raw_name(name),
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -104,29 +64,21 @@ impl Scope {
     }
 }
 
-/// Number of JPEG and RAW files visible under each scope; used so the
-/// download UI can show counts and disable empty buttons.
+/// Number of JPEGs visible under each scope; used so the download UI can
+/// show counts and disable empty buttons.
 #[derive(Default, Clone, Copy)]
 pub struct WorkCounts {
-    pub all_jpeg: u32,
-    pub all_raw: u32,
-    pub original_jpeg: u32,
-    pub original_raw: u32,
-    pub edited_jpeg: u32,
-    pub edited_raw: u32,
+    pub all: u32,
+    pub original: u32,
+    pub edited: u32,
 }
 
 impl WorkCounts {
-    pub fn count(&self, scope: Scope, kind: DownloadKind) -> u32 {
-        let (j, r) = match scope {
-            Scope::All => (self.all_jpeg, self.all_raw),
-            Scope::Original => (self.original_jpeg, self.original_raw),
-            Scope::Edited => (self.edited_jpeg, self.edited_raw),
-        };
-        match kind {
-            DownloadKind::Jpeg => j,
-            DownloadKind::Raw => r,
-            DownloadKind::Both => j + r,
+    pub fn count(&self, scope: Scope) -> u32 {
+        match scope {
+            Scope::All => self.all,
+            Scope::Original => self.original,
+            Scope::Edited => self.edited,
         }
     }
 }
@@ -136,7 +88,6 @@ pub struct WorkSummary {
     /// Contents of the job's `title.txt`, when it has one. See [`TITLE_FILE`].
     pub title: Option<String>,
     pub jpeg_count: u32,
-    pub raw_count: u32,
 }
 
 pub struct WorkPhoto {
@@ -353,26 +304,24 @@ fn list_work_blocking(photos_root: &Path, index: &TagIndex) -> Result<Vec<WorkSu
         if !ft.is_dir() {
             continue;
         }
-        let (jpeg_count, raw_count) = count_files_recursive(photos_root, &entry.path(), index);
+        let jpeg_count = count_jpegs_recursive(photos_root, &entry.path(), index);
         let title = read_title_blocking(&entry.path());
         out.push(WorkSummary {
             name,
             title,
             jpeg_count,
-            raw_count,
         });
     }
     out.sort_by_key(|a| a.name.to_lowercase());
     Ok(out)
 }
 
-/// Recursively count JPEG and RAW files anywhere under `dir`. Dotfiles and
+/// Recursively count JPEGs anywhere under `dir`. Dotfiles and
 /// withheld files are skipped, as in every walk of a job — see [`withheld`];
 /// directory names are walked unconditionally, so the `negative` convention
 /// used elsewhere does not apply to work.
-fn count_files_recursive(photos_root: &Path, dir: &Path, index: &TagIndex) -> (u32, u32) {
+fn count_jpegs_recursive(photos_root: &Path, dir: &Path, index: &TagIndex) -> u32 {
     let mut jpeg = 0u32;
-    let mut raw = 0u32;
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let read = match std::fs::read_dir(&d) {
@@ -393,16 +342,13 @@ fn count_files_recursive(photos_root: &Path, dir: &Path, index: &TagIndex) -> (u
             };
             if ft.is_dir() {
                 stack.push(entry.path());
-            } else if ft.is_file() && !withheld(index, photos_root, &entry.path()) {
-                if is_jpeg(&name) {
-                    jpeg += 1;
-                } else if is_raw_name(&name) {
-                    raw += 1;
-                }
+            } else if ft.is_file() && is_jpeg(&name) && !withheld(index, photos_root, &entry.path())
+            {
+                jpeg += 1;
             }
         }
     }
-    (jpeg, raw)
+    jpeg
 }
 
 pub async fn read_work(
@@ -461,6 +407,9 @@ fn read_work_blocking(
             if !ft.is_file() {
                 continue;
             }
+            if !is_jpeg(&fname) {
+                continue;
+            }
             let path = entry.path();
             if withheld(index, photos_root, &path) {
                 continue;
@@ -469,40 +418,22 @@ fn read_work_blocking(
                 Some(s) => s,
                 None => continue,
             };
-            let is_jpeg = is_jpeg(&fname);
-            let is_raw = is_raw_name(&fname);
-            if !is_jpeg && !is_raw {
-                continue;
+            counts.all += 1;
+            if Scope::Original.includes(&subpath) {
+                counts.original += 1;
             }
-            let in_original = Scope::Original.includes(&subpath);
-            let in_edited = Scope::Edited.includes(&subpath);
-            if is_jpeg {
-                counts.all_jpeg += 1;
-                if in_original {
-                    counts.original_jpeg += 1;
-                }
-                if in_edited {
-                    counts.edited_jpeg += 1;
-                }
-                let bucket = parent_rel(&subpath).to_string();
-                let preview_dims =
-                    crate::thumbs::rendition_dimensions(&path, crate::thumbs::ThumbKind::Preview)
-                        .ok();
-                grouped.entry(bucket).or_default().push(WorkPhoto {
-                    rel: format!("work/{}/{}", name, subpath),
-                    subpath,
-                    name: fname,
-                    preview_dims,
-                });
-            } else {
-                counts.all_raw += 1;
-                if in_original {
-                    counts.original_raw += 1;
-                }
-                if in_edited {
-                    counts.edited_raw += 1;
-                }
+            if Scope::Edited.includes(&subpath) {
+                counts.edited += 1;
             }
+            let bucket = parent_rel(&subpath).to_string();
+            let preview_dims =
+                crate::thumbs::rendition_dimensions(&path, crate::thumbs::ThumbKind::Preview).ok();
+            grouped.entry(bucket).or_default().push(WorkPhoto {
+                rel: format!("work/{}/{}", name, subpath),
+                subpath,
+                name: fname,
+                preview_dims,
+            });
         }
     }
 
@@ -577,8 +508,8 @@ fn section_sort_key(label: &str) -> (u8, String, u8, String) {
 ///
 /// Not a dotfile, unlike `.password`: this one is meant to be seen and edited,
 /// and a client never sees the folder anyway. It is skipped by everything that
-/// walks a job — the section builder and the counters take JPEGs and raws by
-/// extension, and the zip builder does the same — so it never appears in a
+/// walks a job — the section builder, the counters and the zip builder take
+/// JPEGs by extension — so it never appears in a
 /// gallery or an archive.
 pub const TITLE_FILE: &str = "title.txt";
 
@@ -651,20 +582,19 @@ pub fn is_raw_name(name: &str) -> bool {
 
 
 /// Build (or reuse) the cached zip archive for one job. The zip lives at
-/// `cache_root/work/<name>-<scope>-<kind>.zip` and is rebuilt when any
-/// source file is newer than the cached zip's mtime. JPEGs and RAWs are
-/// stored without compression — both are already compressed, so DEFLATE
-/// costs CPU without shrinking the archive meaningfully.
+/// `cache_root/work/<name>-<scope>.zip` and is rebuilt when any source file
+/// is newer than the cached zip's mtime. JPEGs are stored without
+/// compression — they are already compressed, so DEFLATE costs CPU without
+/// shrinking the archive meaningfully.
 pub async fn build_or_get_zip(
     photos_root: PathBuf,
     cache_root: PathBuf,
     name: String,
     scope: Scope,
-    kind: DownloadKind,
     index: Arc<TagIndex>,
 ) -> Result<PathBuf> {
     tokio::task::spawn_blocking(move || {
-        build_or_get_zip_blocking(&photos_root, &cache_root, &name, scope, kind, &index)
+        build_or_get_zip_blocking(&photos_root, &cache_root, &name, scope, &index)
     })
     .await
     .context("build_or_get_zip task panicked")?
@@ -675,7 +605,6 @@ fn build_or_get_zip_blocking(
     cache_root: &Path,
     name: &str,
     scope: Scope,
-    kind: DownloadKind,
     index: &TagIndex,
 ) -> Result<PathBuf> {
     let work_dir = work_root(photos_root).join(name);
@@ -683,15 +612,11 @@ fn build_or_get_zip_blocking(
     std::fs::create_dir_all(&cache_dir)
         .with_context(|| format!("creating {}", cache_dir.display()))?;
 
-    let zip_path = cache_dir.join(zip_file_name(name, scope, kind));
+    let zip_path = cache_dir.join(zip_file_name(name, scope));
 
-    let sources = collect_sources(photos_root, &work_dir, scope, kind, index)?;
+    let sources = collect_sources(photos_root, &work_dir, scope, index)?;
     if sources.is_empty() {
-        anyhow::bail!(
-            "no files for scope {:?} kind {:?} in job",
-            scope.slug(),
-            kind.slug()
-        );
+        anyhow::bail!("no JPEGs for scope {:?} in job", scope.slug());
     }
 
     let newest_source = sources
@@ -719,24 +644,18 @@ fn build_or_get_zip_blocking(
 }
 
 /// Filename of one job's cached archive inside `cache_root/work`.
-pub(crate) fn zip_file_name(name: &str, scope: Scope, kind: DownloadKind) -> String {
-    format!(
-        "{}-{}-{}.zip",
-        sanitize_filename(name),
-        scope.slug(),
-        kind.slug()
-    )
+pub(crate) fn zip_file_name(name: &str, scope: Scope) -> String {
+    format!("{}-{}.zip", sanitize_filename(name), scope.slug())
 }
 
 /// Walks the whole job tree and returns `(zip_entry_name, abs_path)` pairs,
 /// where `zip_entry_name` is the forward-slash subpath from the job root —
 /// so the archive preserves the digital/film/edited grouping the client
-/// sees on the page. Files are filtered by both `scope` and `kind`.
+/// sees on the page. Only JPEGs, filtered by `scope`.
 fn collect_sources(
     photos_root: &Path,
     work_dir: &Path,
     scope: Scope,
-    kind: DownloadKind,
     index: &TagIndex,
 ) -> Result<Vec<(String, PathBuf)>> {
     let mut out: Vec<(String, PathBuf)> = Vec::new();
@@ -763,7 +682,7 @@ fn collect_sources(
             if !ft.is_file() {
                 continue;
             }
-            if !kind.matches(&name) {
+            if !is_jpeg(&name) {
                 continue;
             }
             let path = entry.path();
@@ -866,7 +785,7 @@ mod tests {
         assert!(is_raw_name("a.cr3"));
         assert!(is_raw_name("a.NEF"));
         assert!(is_raw_name("a.dng"));
-        assert!(is_raw_name("a.psd")); // edit master ships as the "raw"
+        assert!(is_raw_name("a.psd")); // edit master, same as a raw
         assert!(is_raw_name("a.PSB"));
         assert!(is_raw_name("a.tif")); // scan/edit master, same as a PSD
         assert!(is_raw_name("a.TIFF"));
@@ -890,28 +809,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_download_kind() {
-        assert!(matches!(
-            DownloadKind::parse("jpeg"),
-            Some(DownloadKind::Jpeg)
-        ));
-        assert!(matches!(
-            DownloadKind::parse("jpg"),
-            Some(DownloadKind::Jpeg)
-        ));
-        assert!(matches!(
-            DownloadKind::parse("raw"),
-            Some(DownloadKind::Raw)
-        ));
-        // "both" builds a single merged JPEG+RAW archive for the Both button.
-        assert!(matches!(
-            DownloadKind::parse("both"),
-            Some(DownloadKind::Both)
-        ));
-        assert!(DownloadKind::parse("png").is_none());
-    }
-
-    #[test]
     fn scope_includes_is_segmentwise() {
         assert!(Scope::All.includes("anything/at/all.jpg"));
         assert!(Scope::Original.includes("digital/original/foo.jpg"));
@@ -919,13 +816,6 @@ mod tests {
         assert!(!Scope::Original.includes("digital/originals/foo.jpg")); // segmentwise
         assert!(Scope::Edited.includes("digital/edited/foo.jpg"));
         assert!(!Scope::Edited.includes("digital/foo.jpg"));
-    }
-
-    #[test]
-    fn kind_both_matches_either() {
-        assert!(DownloadKind::Both.matches("a.jpg"));
-        assert!(DownloadKind::Both.matches("a.cr3"));
-        assert!(!DownloadKind::Both.matches("a.xmp"));
     }
 
     #[test]

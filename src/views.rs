@@ -168,7 +168,6 @@ pub struct WorkIndexEntry {
     pub title: Option<String>,
     pub url: String,
     pub jpeg_count: u32,
-    pub raw_count: u32,
 }
 
 /// One node in the Obsidian vault sidebar tree.
@@ -2482,16 +2481,6 @@ pub fn work_index_page(title: &str, items: &[WorkIndexEntry]) -> Markup {
                                                 span.work-name { (work_display_name(&j.name, j.title.as_deref())) }
                                                 span.work-counts {
                                                     span.work-count { (j.jpeg_count) " JPEG" }
-                                                    @if j.raw_count > 0 {
-                                                        // Punctuation between two counts, not
-                                                        // content. Its spacing is the flex gap
-                                                        // now, and it sits out of the reading
-                                                        // order so a screen reader gets the two
-                                                        // counts without a "middle dot" between
-                                                        // them.
-                                                        span.work-count-sep aria-hidden="true" { "·" }
-                                                        span.work-count { (j.raw_count) " RAW" }
-                                                    }
                                                 }
                                             }
                                             // Decorative: the whole card is the link and the
@@ -2522,34 +2511,24 @@ pub fn work_index_page(title: &str, items: &[WorkIndexEntry]) -> Markup {
     }
 }
 
-/// One row in the bulk-download bar — a label plus JPEG/RAW/Both submit
-/// buttons. The row is its own `<form>` so the `<input name="scope">` hidden
-/// field rides along regardless of which kind button is pressed; no
-/// JavaScript needed.
+/// One row in the bulk-download bar — a label plus the button that downloads
+/// that scope's JPEGs as one zip. The row is its own `<form>` so the
+/// `<input name="scope">` hidden field rides along; no JavaScript needed.
 ///
-/// The three buttons are one choice, so they sit in a `dl-kinds` group rather
-/// than the `dl-buttons` one the auth form uses: `dl-kinds` styles them as a
-/// single segmented control, `dl-buttons` as a filled primary. The `name` /
-/// `value` pairs are identical either way — the split is presentational.
+/// The button sits in a `dl-kinds` group rather than the `dl-buttons` one the
+/// auth form uses: `dl-kinds` styles it as an outlined control, `dl-buttons`
+/// as a filled primary, and three filled primaries down a panel compete.
 fn download_scope_row(label: &str, scope: &str, counts: &WorkCounts, action: &str) -> Markup {
-    use crate::work::{DownloadKind, Scope};
+    use crate::work::Scope;
     let parsed = Scope::parse(scope).expect("download_scope_row called with unknown scope");
-    let jpeg = counts.count(parsed, DownloadKind::Jpeg);
-    let raw = counts.count(parsed, DownloadKind::Raw);
-    let both = counts.count(parsed, DownloadKind::Both);
+    let jpeg = counts.count(parsed);
     html! {
         form.dl-row method="post" action=(action) {
             input type="hidden" name="scope" value=(scope);
             span.dl-row-label { (label) }
             div.dl-kinds {
-                button type="submit" name="kind" value="jpeg" disabled[jpeg == 0] {
+                button type="submit" disabled[jpeg == 0] {
                     "JPEG (" (jpeg) ")"
-                }
-                button type="submit" name="kind" value="raw" disabled[raw == 0] {
-                    "RAW (" (raw) ")"
-                }
-                button type="submit" name="kind" value="both" disabled[both == 0] {
-                    "Both (" (both) ")"
                 }
             }
         }
@@ -2677,7 +2656,7 @@ fn work_downloads_popover(
 /// Two states, gated by an HttpOnly cookie, and both live in the popover now:
 ///   - **Pre-auth**: the password form, and tiles carrying no file URL, so the
 ///     lightbox's download button stays hidden.
-///   - **Post-auth**: the bulk JPEG/RAW rows, and every tile carrying its own
+///   - **Post-auth**: the bulk download rows, and every tile carrying its own
 ///     file URL.
 ///
 /// `images` is the active set alone — the handler builds no others, so a job's

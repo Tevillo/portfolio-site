@@ -124,14 +124,17 @@ impl Download {
         }
     }
 
-    pub fn work_zip(job: String, scope: &str, kind: &str, path: String) -> Self {
+    /// A job zip. `kind` is always `jpeg` now that jobs deliver JPEGs only;
+    /// it is still written so these records read the same as older ones,
+    /// which also had `raw` and `both`.
+    pub fn work_zip(job: String, scope: &str, path: String) -> Self {
         Self {
             route: Route::WorkZip,
             path,
             ts: notify::now(),
             job: Some(job),
             scope: Some(scope.to_string()),
-            kind: Some(kind.to_string()),
+            kind: Some("jpeg".to_string()),
             viewer: None,
         }
     }
@@ -583,7 +586,7 @@ async fn work_section(photos_root: &Path, data_root: &Path, downloads: &[Downloa
     for job in &jobs {
         let name = job.name.as_str();
         println!();
-        println!("  {name}  ({} jpeg, {} raw)", job.jpeg_count, job.raw_count);
+        println!("  {name}  ({} jpeg)", job.jpeg_count);
 
         let has_password =
             match crate::work::read_password(photos_root.to_path_buf(), name.to_string()).await {
@@ -615,9 +618,9 @@ async fn work_section(photos_root: &Path, data_root: &Path, downloads: &[Downloa
             ),
         }
 
-        // "They took the JPEGs but never the RAWs" is a real answer to "did
-        // they get what they needed", so the zips are reported by what came
-        // out rather than as one number.
+        // "They took the edited set but never the originals" is a real answer
+        // to "did they get what they needed", so the zips are reported by what
+        // came out rather than as one number.
         let mut combos: BTreeMap<String, usize> = BTreeMap::new();
         let mut files = 0usize;
         for d in &mine {
@@ -785,7 +788,7 @@ mod tests {
     fn public_downloads_carry_no_job() {
         let d = Download::public("2024/roll/IMG_1.jpg".into());
         assert!(d.job.is_none() && d.scope.is_none() && d.kind.is_none());
-        let z = Download::work_zip("smith".into(), "edited", "jpeg", "smith-edited-jpeg.zip".into());
+        let z = Download::work_zip("smith".into(), "edited", "smith-edited.zip".into());
         assert_eq!(z.job.as_deref(), Some("smith"));
         assert_eq!(z.scope.as_deref(), Some("edited"));
     }
