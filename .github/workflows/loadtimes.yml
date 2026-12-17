@@ -16,9 +16,10 @@ name: Load times
 
 on:
   schedule:
-    # Every 6 hours, at :17 to stay off the top of the hour, when GitHub's
-    # scheduler is busiest and runs start late.
-    - cron: "17 */6 * * *"
+    # Weekly, Monday 06:17 UTC: a trend line, not a monitor. The :17 keeps it
+    # off the top of the hour, when GitHub's scheduler is busiest and runs start
+    # late. Use "Run workflow" for a measurement after a deploy.
+    - cron: "17 6 * * 1"
   workflow_dispatch:
     inputs:
       label:
@@ -61,8 +62,8 @@ jobs:
 
       - name: Report
         run: |
-          # The trend view over roughly the last month of scheduled runs.
-          python3 perf/loadtimes.py report --history history/history.jsonl --markdown --last 120 \
+          # The trend view over the last year of weekly runs.
+          python3 perf/loadtimes.py report --history history/history.jsonl --markdown --last 52 \
             > history/README.md || true
           {
             echo '## This run'

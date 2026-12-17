@@ -246,7 +246,9 @@ def discover(base: str, only: str | None) -> Plan:
     if not sitemap.ok() or not sitemap.body:
         sys.exit(f"could not read {base}/sitemap.xml (status {sitemap.status})")
     locs = re.findall(r"<loc>([^<]+)</loc>", sitemap.body)
-    paths = [p for p in (local_path(l, base) for l in locs) if p] + EXTRA_PAGES
+    # The sitemap names the public host whatever --base is, so its entries are
+    # taken by path alone: a local or staging server lists the production URLs.
+    paths = [urllib.parse.urlsplit(l).path for l in locs] + EXTRA_PAGES
 
     by_area: dict[str, list[str]] = {}
     for p in paths:
