@@ -76,14 +76,10 @@ jobs:
           # The trend view over the last year of weekly runs.
           python3 perf/loadtimes.py report --history history/history.jsonl --markdown --last 52 \
             > history/README.md || true
-          {
-            echo '## This run'
-            echo '```'
-            cat run.txt
-            echo '```'
-            # The branch README opens with its own title; drop it here.
-            tail -n +2 history/README.md
-          } >> "$GITHUB_STEP_SUMMARY"
+          # The run's summary page is the report alone: outliers first, all
+          # times without the network. The full run output, network-inclusive
+          # columns and all, is in the Measure step's log.
+          cat history/README.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save history
         working-directory: history

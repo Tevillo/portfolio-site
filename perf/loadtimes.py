@@ -32,7 +32,10 @@ What is measured, and why each one:
               it gets to the ETag check (the /face problem fixed in d14727a).
   pageload    A page the way a browser loads it: the HTML, then every image,
               stylesheet and script it would fetch, six connections at a time.
-              The wall-clock number is the one a visitor feels.
+              The terminal report shows the wall-clock number a visitor feels;
+              the Markdown report shows the server's share of it with the
+              network taken out (`page_work_ms`), so it only moves when the
+              site does.
 
 The round trip (`rtt`): each run first times /version, which does no work at
 all, and keeps the median. Subtracting it from `server` gives `net`. On a LAN it
@@ -374,7 +377,33 @@ def measure_pageload(base: str, page: str) -> dict:
         "errors": int(not html_sample.ok()) + sum(1 for _, s in results if not s.ok()),
         "slowest": slowest[0] if slowest else None,
         "slowest_ms": round(slowest[1].total_ms, 2) if slowest else 0,
+        # Per-request first-byte times, in request order, so the report can
+        # work out the server's share of the load with the network taken out.
+        # See `page_work_ms`.
+        "html_server_ms": round(html_sample.server_ms, 2),
+        "asset_server_ms": [round(s.server_ms, 2) for _, s in results],
     }
+
+
+def page_work_ms(load: dict, rtt: float | None) -> float | None:
+    """How long the server spends delivering a page and everything it loads,
+    with the network left out: the HTML's handler time, then the files' handler
+    times laid over BROWSER_CONNECTIONS connections in request order, each
+    taking the next free one, the way a browser fetches them.
+
+    Wall time is the visitor's view, but it pays the round trip on every
+    connection and request and the bandwidth on every byte, so it moves with
+    the network between the runner and the site. This moves only when the site
+    does. None for loads recorded before the per-file times were kept.
+    """
+    if "asset_server_ms" not in load:
+        return None
+    r = rtt or 0.0
+    lanes = [0.0] * BROWSER_CONNECTIONS
+    for t in load["asset_server_ms"]:
+        i = lanes.index(min(lanes))
+        lanes[i] += max(0.0, t - r)
+    return max(0.0, load["html_server_ms"] - r) + max(lanes)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -644,7 +673,9 @@ def rows_for(run: dict) -> dict[str, float]:
         if r["kind"] == "page":
             out[f"{'page':<10} {r['path']}"] = net_ms(r, rtt)
         elif r["kind"] == "pageload":
-            out[f"{'pageload':<10} {r['path']}"] = r["total_ms"]
+            works = [w for w in (page_work_ms(l, rtt) for l in r.get("loads", [])) if w is not None]
+            if works:
+                out[f"{'pageload':<10} {r['path']}"] = median(works)
         else:
             kinds.setdefault(f"{r['kind']:<10} {r['area']}", []).append(net_ms(r, rtt))
     for k, v in kinds.items():
@@ -678,8 +709,60 @@ def sparkline(values: list[float | None]) -> str:
     return "".join(out)
 
 
+KIND_LABELS = {
+    "page": "page",
+    "pageload": "full page",
+    "asset": "images",
+    "revalidate": "revalidation",
+}
+
+
+def describe(key: str) -> tuple[str, str]:
+    """A report key as (kind label, readable name)."""
+    kind, name = key.split(maxsplit=1)
+    name = urllib.parse.unquote(name)
+    return KIND_LABELS.get(kind, kind), name
+
+
+def outliers(per_run: list[dict[str, float]], last: dict) -> list[str]:
+    """What in the latest run is worth a look, as one line each.
+
+    Three kinds: over the snappy limit; well above the check's own usual value
+    (FLAG_RATIO and FLAG_MIN_MS over its median across the runs shown); and
+    anything that returned an error.
+    """
+    found: list[str] = []
+    latest = per_run[-1]
+    for key in sorted(latest):
+        value = latest[key]
+        label, name = describe(key)
+        history = [pr[key] for pr in per_run if key in pr]
+        usual = median(history)
+        reasons = []
+        if value > SNAPPY_MS:
+            reasons.append(f"over the {SNAPPY_MS:.0f} ms limit for feeling instant")
+        if value > usual * FLAG_RATIO and value - usual > FLAG_MIN_MS:
+            reasons.append(f"well above its usual {fmt_ms(usual)} ms")
+        if reasons:
+            found.append(f"- `{name}` ({label}): {fmt_ms(value)} ms, {' and '.join(reasons)}")
+    for r in last["results"]:
+        if r["errors"]:
+            label, name = describe(r["id"])
+            codes = sorted({sm["status"] for sm in r.get("samples", [])} - {200, 304})
+            detail = f"returned {', '.join(map(str, codes))}" if codes else "a file it loads failed"
+            found.append(f"- `{name}` ({label}): error, {detail}")
+    return found
+
+
 def markdown_report(runs: list[dict]) -> str:
-    """The trend view: one line per check across the given runs, oldest first.
+    """The trend report: outliers first, then one line per check across the
+    given runs, oldest first.
+
+    Every figure is the server's own work. The network between the runner and
+    the site is taken out of all of them: pages and files have the round trip
+    subtracted, and full pages are the server's share of the load (see
+    `page_work_ms`). So a figure moves when the site does, not when the
+    runner's network does.
 
     Written for GitHub to render, as the `perf-history` branch's README and each
     workflow run's summary.
@@ -687,61 +770,39 @@ def markdown_report(runs: list[dict]) -> str:
     per_run = [rows_for(r) for r in runs]
     keys = sorted({k for pr in per_run for k in pr})
     first, last = runs[0], runs[-1]
-    lines = [
-        "# Load times",
+
+    found = outliers(per_run, last)
+    lines = ["# Load times", "", "## Outliers", ""]
+    lines += found or ["No outliers in the latest run."]
+    lines += [
         "",
-        f"{len(runs)} run{'s' if len(runs) != 1 else ''} against {last['base']}, "
-        f"{first['ts'][:16].replace('T', ' ')} to {last['ts'][:16].replace('T', ' ')} UTC. "
-        "Written by `perf/loadtimes.py report --markdown`; the raw runs are "
-        "`history.jsonl` beside this file.",
+        f"Latest run {last['ts'][:16].replace('T', ' ')} UTC, version "
+        f"`{last.get('version') or '?'}`. {len(runs)} run{'s' if len(runs) != 1 else ''} "
+        f"since {first['ts'][:10]}.",
         "",
-        "Milliseconds. Pages, assets and revalidation are the handler's own work: "
-        "time to first byte minus the run's network round trip, measured on "
-        "`/version`, which does no work. Page loads are wall time for the HTML and "
-        "everything it "
-        f"loads. **feel** is `ok` when the latest value is within {SNAPPY_MS:.0f} ms of "
-        "handler work, the usual limit for a response to feel instant, and **slow** "
-        "past it (pages, assets and revalidation; page loads are not judged). **▲** "
-        "marks a latest value well above the median "
-        f"(more than {FLAG_RATIO:.2f}× and {FLAG_MIN_MS:.0f} ms).",
+        "All times are the server's own work, in milliseconds, with the network "
+        "between the runner and the site taken out. **feel** is `ok` within "
+        f"{SNAPPY_MS:.0f} ms, the usual limit for a response to feel instant, and "
+        "**slow** past it. **▲** marks a value well above its usual "
+        f"(over {FLAG_RATIO:.2f}× and {FLAG_MIN_MS:.0f} ms above the median).",
         "",
-        "## Network",
-        "",
-        "The round trip between the runner and the site, from `/version`. It is "
-        "taken out of every page, asset and revalidation figure below, but full "
-        "page loads pay it once per connection and request, so when it rises they "
-        "rise with it while the site itself has not changed.",
-        "",
-        "| check | latest | median | best | worst | trend |",
-        "| --- | ---: | ---: | ---: | ---: | --- |",
     ]
-    rtts = [rtt_of(r) for r in runs]
-    present_rtts = [v for v in rtts if v is not None]
-    if present_rtts:
-        lines += [
-            f"| round trip | {fmt_ms(rtts[-1])} | {fmt_ms(median(present_rtts))} | "
-            f"{fmt_ms(min(present_rtts))} | {fmt_ms(max(present_rtts))} | `{sparkline(rtts)}` |",
-            "",
-        ]
 
     sections = [
-        ("page", "Pages"),
-        ("pageload", "Full page loads"),
-        ("asset", "Assets, by kind"),
-        ("revalidate", "Revalidation (304), by kind"),
+        ("page", "Pages", "The HTML alone."),
+        ("pageload", "Full pages",
+         f"The HTML and every file a browser loads with it, {BROWSER_CONNECTIONS} at a time."),
+        ("asset", "Images, by kind", "A first fetch of each kind, median of the sampled files."),
+        ("revalidate", "Revalidation, by kind",
+         "A repeat fetch of a file the browser already has. Should be a quick 304."),
     ]
-    for kind, title in sections:
+    for kind, title, blurb in sections:
         these = [k for k in keys if k.split()[0] == kind]
         if not these:
             continue
-        judged = kind != "pageload"
-        lines += [f"## {title}", ""]
-        if judged:
-            lines += ["| check | latest | feel | median | best | worst | trend |",
-                      "| --- | ---: | --- | ---: | ---: | ---: | --- |"]
-        else:
-            lines += ["| check | latest | median | best | worst | trend |",
-                      "| --- | ---: | ---: | ---: | ---: | --- |"]
+        lines += [f"## {title}", "", blurb, "",
+                  "| check | latest | feel | median | best | worst | trend |",
+                  "| --- | ---: | --- | ---: | ---: | ---: | --- |"]
         for k in these:
             values = [pr.get(k) for pr in per_run]
             present = [v for v in values if v is not None]
@@ -750,13 +811,12 @@ def markdown_report(runs: list[dict]) -> str:
             flag = ""
             if latest is not None and latest > mid * FLAG_RATIO and latest - mid > FLAG_MIN_MS:
                 flag = " ▲"
-            name = urllib.parse.unquote(k.split(maxsplit=1)[1]).replace("|", "\\|")
-            verdict = ""
-            if judged:
-                v = "—" if latest is None else feel(latest)
-                verdict = f" {'**slow**' if v == 'slow' else v} |"
+            verdict = "—" if latest is None else feel(latest)
+            if verdict == "slow":
+                verdict = "**slow**"
+            name = describe(k)[1].replace("|", "\\|")
             lines.append(
-                f"| `{name}` | {fmt_ms(latest)}{flag} |{verdict} {fmt_ms(mid)} | "
+                f"| `{name}` | {fmt_ms(latest)}{flag} | {verdict} | {fmt_ms(mid)} | "
                 f"{fmt_ms(min(present))} | {fmt_ms(max(present))} | `{sparkline(values)}` |"
             )
         lines.append("")
@@ -770,11 +830,6 @@ def markdown_report(runs: list[dict]) -> str:
             deploys.append((r["ts"][:16].replace("T", " "), v))
     lines += ["## Deploys seen", "", "| first measured (UTC) | version |", "| --- | --- |"]
     lines += [f"| {when} | `{v}` |" for when, v in deploys]
-
-    errors = [r["id"] for r in last["results"] if r["errors"]]
-    if errors:
-        lines += ["", "## Errors in the latest run", ""]
-        lines += [f"- `{urllib.parse.unquote(e)}`" for e in errors]
     return "\n".join(lines) + "\n"
 
 
