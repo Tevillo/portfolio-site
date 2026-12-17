@@ -617,8 +617,9 @@ def print_slowest(run: dict, n: int) -> None:
 
 
 def feel(net: float) -> str:
-    """The snappy-limit mark: `slow` past SNAPPY_MS of handler work."""
-    return "slow" if net > SNAPPY_MS else ""
+    """The snappy-limit verdict: `slow` past SNAPPY_MS of handler work, `ok`
+    otherwise. Always filled in, so a blank never has to be read as a pass."""
+    return "slow" if net > SNAPPY_MS else "ok"
 
 
 def err(r: dict) -> str:
@@ -698,12 +699,30 @@ def markdown_report(runs: list[dict]) -> str:
         "time to first byte minus the run's network round trip, measured on "
         "`/version`, which does no work. Page loads are wall time for the HTML and "
         "everything it "
-        f"loads. **slow** marks a latest value over {SNAPPY_MS:.0f} ms of handler work, the "
-        "usual limit for a response to feel instant (pages, assets and revalidation "
-        "only). **▲** marks a latest value well above the median "
+        f"loads. **feel** is `ok` when the latest value is within {SNAPPY_MS:.0f} ms of "
+        "handler work, the usual limit for a response to feel instant, and **slow** "
+        "past it (pages, assets and revalidation; page loads are not judged). **▲** "
+        "marks a latest value well above the median "
         f"(more than {FLAG_RATIO:.2f}× and {FLAG_MIN_MS:.0f} ms).",
         "",
+        "## Network",
+        "",
+        "The round trip between the runner and the site, from `/version`. It is "
+        "taken out of every page, asset and revalidation figure below, but full "
+        "page loads pay it once per connection and request, so when it rises they "
+        "rise with it while the site itself has not changed.",
+        "",
+        "| check | latest | median | best | worst | trend |",
+        "| --- | ---: | ---: | ---: | ---: | --- |",
     ]
+    rtts = [rtt_of(r) for r in runs]
+    present_rtts = [v for v in rtts if v is not None]
+    if present_rtts:
+        lines += [
+            f"| round trip | {fmt_ms(rtts[-1])} | {fmt_ms(median(present_rtts))} | "
+            f"{fmt_ms(min(present_rtts))} | {fmt_ms(max(present_rtts))} | `{sparkline(rtts)}` |",
+            "",
+        ]
 
     sections = [
         ("page", "Pages"),
@@ -715,22 +734,29 @@ def markdown_report(runs: list[dict]) -> str:
         these = [k for k in keys if k.split()[0] == kind]
         if not these:
             continue
-        lines += [f"## {title}", "",
-                  "| check | latest | median | best | worst | trend |",
-                  "| --- | ---: | ---: | ---: | ---: | --- |"]
+        judged = kind != "pageload"
+        lines += [f"## {title}", ""]
+        if judged:
+            lines += ["| check | latest | feel | median | best | worst | trend |",
+                      "| --- | ---: | --- | ---: | ---: | ---: | --- |"]
+        else:
+            lines += ["| check | latest | median | best | worst | trend |",
+                      "| --- | ---: | ---: | ---: | ---: | --- |"]
         for k in these:
             values = [pr.get(k) for pr in per_run]
             present = [v for v in values if v is not None]
             latest = values[-1]
             mid = median(present)
             flag = ""
-            if kind != "pageload" and latest is not None and latest > SNAPPY_MS:
-                flag += " **slow**"
             if latest is not None and latest > mid * FLAG_RATIO and latest - mid > FLAG_MIN_MS:
-                flag += " ▲"
+                flag = " ▲"
             name = urllib.parse.unquote(k.split(maxsplit=1)[1]).replace("|", "\\|")
+            verdict = ""
+            if judged:
+                v = "—" if latest is None else feel(latest)
+                verdict = f" {'**slow**' if v == 'slow' else v} |"
             lines.append(
-                f"| `{name}` | {fmt_ms(latest)}{flag} | {fmt_ms(mid)} | "
+                f"| `{name}` | {fmt_ms(latest)}{flag} |{verdict} {fmt_ms(mid)} | "
                 f"{fmt_ms(min(present))} | {fmt_ms(max(present))} | `{sparkline(values)}` |"
             )
         lines.append("")
