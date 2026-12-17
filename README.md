@@ -306,8 +306,13 @@ Pulls, builds release, relinks `./portfolio-site`, warms renditions, restarts
 the service. Aborts on the first failure, so a broken build never restarts the
 old binary as if it had succeeded.
 
-`./update_db.sh` copies the digiKam database into place — needed after tagging
-anything the site reads: `portfolio/*`, People, or a job's `thumbnail`.
+`./update_db.sh` publishes the digiKam database to the site — needed after
+tagging anything the site reads (`portfolio/*`, People, ratings, a job's
+`thumbnail`) and after adding photos. Run it on the desktop, where digiKam
+lives. It takes a consistent snapshot even while digiKam is open, refuses one
+that has lost more than half its images or tags (`--force` overrides), swaps it
+in atomically, then runs `warm` from the desktop so new photos and faces are
+rendered before anyone asks for them.
 
 ## Layout
 

@@ -2,10 +2,12 @@ name: Load times
 
 # Measures the live site with perf/loadtimes.py and keeps every run.
 #
-# Scheduled rather than on push: a push does not deploy (reset.sh on the server
-# does), so a run on push would measure the build that is about to be replaced.
-# The deployed build is recorded with each run from /version instead, and the
-# trend report lists where it changed.
+# Runs weekly, on every push to main, and by hand. A push does not deploy
+# (reset.sh on the server does), so a push run measures whatever build is live
+# at that moment, usually the one the push is about to replace. That is why
+# every run records the live build from /version and the trend report lists
+# where it changed: read a step in the trend against the deploy, not the push.
+# Push runs are labelled with the commit, so they can be told apart.
 #
 # History lives on the `perf-history` branch, not main: history.jsonl (every run,
 # raw) and README.md (the trend report, which GitHub renders on the branch page).
@@ -20,6 +22,9 @@ on:
     # off the top of the hour, when GitHub's scheduler is busiest and runs start
     # late. Use "Run workflow" for a measurement after a deploy.
     - cron: "17 6 * * 1"
+  push:
+    # main only: the history branch is pushed by this workflow itself.
+    branches: [ "main" ]
   workflow_dispatch:
     inputs:
       label:
@@ -54,8 +59,14 @@ jobs:
       - name: Measure
         id: measure
         env:
-          LABEL: ${{ inputs.label || 'scheduled' }}
+          LABEL: ${{ inputs.label }}
+          EVENT: ${{ github.event_name }}
         run: |
+          case "$EVENT" in
+            push) LABEL="push ${GITHUB_SHA::7}" ;;
+            schedule) LABEL="scheduled" ;;
+            *) LABEL="${LABEL:-manual}" ;;
+          esac
           set +e
           python3 perf/loadtimes.py run --history history/history.jsonl --label "$LABEL" | tee run.txt
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
