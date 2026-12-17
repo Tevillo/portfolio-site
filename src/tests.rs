@@ -467,6 +467,52 @@ async fn a_person_with_no_face_gets_a_letter_and_not_a_photograph() {
     );
 }
 
+/// The people list is cached, but a change to the database still shows up on
+/// the next request — the promise `update_db.sh` relies on. Bram gains a face
+/// between two loads of /people, and the second one has to show it.
+#[tokio::test]
+async fn a_database_change_reaches_the_cached_people_list() {
+    let f = people_fixture(&[
+        TestPerson {
+            name: "Ada",
+            faces: &[("ada.jpg", 100, 100, 120, 120)],
+            plain: &[],
+            icon: None,
+        },
+        TestPerson {
+            name: "Bram",
+            faces: &[],
+            plain: &["bram.jpg"],
+            icon: None,
+        },
+    ]);
+    let html = body_string(get(&f.router, "/people").await).await;
+    assert!(!html.contains("/face/Bram"), "Bram had a face before the re-tag");
+
+    let db = f.photos.join("digikam4.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "INSERT INTO ImageTagProperties (imageid, tagid, property, value)
+         SELECT i.id, t.id, 'tagRegion', '<rect x=\"10\" y=\"10\" width=\"50\" height=\"50\"/>'
+         FROM Images i, Tags t WHERE i.name = 'bram.jpg' AND t.name = 'Bram'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    // Pushed forward explicitly: the write can land inside the same mtime tick
+    // as the fixture's own, which would make this test flaky rather than wrong.
+    std::fs::File::options()
+        .write(true)
+        .open(&db)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+
+    let html = body_string(get(&f.router, "/people").await).await;
+    assert!(html.contains("/face/Bram"), "the re-tag never reached /people: {html}");
+    assert_eq!(get(&f.router, "/face/Bram").await.status(), StatusCode::OK);
+}
+
 /// `/face/:name` renders a square crop, and answers a person with no face
 /// with a bare 404 — an asset route, so no page of markup.
 #[tokio::test]

@@ -441,8 +441,8 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
         );
     }
 
-    if let Some(db) = state.db_path() {
-        match people::list_people(db.clone()).await {
+    if let Some(listed) = state.people().await {
+        match listed {
             Ok(people) => paths.extend(
                 people
                     .iter()
@@ -531,18 +531,15 @@ fn warn_unreadable(dir: &Path, e: &std::io::Error) {
 }
 
 pub async fn people_index(State(state): State<AppState>) -> Response {
-    let db = match state.db_path() {
-        Some(p) => p.clone(),
+    let people_list = match state.people().await {
         None => return people_unavailable_response(),
-    };
-    let people_list = match people::list_people(db).await {
-        Ok(p) => p,
-        Err(e) => {
+        Some(Ok(p)) => p,
+        Some(Err(e)) => {
             warn!(error = ?e, "listing people failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let entries: Vec<PersonEntry> = people_list.into_iter().map(person_entry).collect();
+    let entries: Vec<PersonEntry> = people_list.iter().map(person_entry).collect();
     views::people_index_page("People", &entries).into_response()
 }
 
@@ -685,7 +682,7 @@ async fn sort_person_photos(
 /// person's tile is cut from is a database answer that can change under a
 /// re-tag, and putting it in the URL would publish a path the page does not
 /// otherwise link. See [`face`].
-fn person_entry(p: people::Person) -> PersonEntry {
+fn person_entry(p: &people::Person) -> PersonEntry {
     PersonEntry {
         url: format!("/people/{}", encode_path(&p.name)),
         face_url: p
@@ -693,7 +690,7 @@ fn person_entry(p: people::Person) -> PersonEntry {
             .as_ref()
             .map(|_| format!("/face/{}", encode_path(&p.name))),
         initial: person_initial(&p.name),
-        name: p.name,
+        name: p.name.clone(),
         photo_count: p.photo_count,
     }
 }
@@ -713,9 +710,9 @@ fn person_initial(name: &str) -> String {
 /// Addressed by person rather than by photograph because that is what the tile
 /// is: one face per person — their digiKam tag thumbnail, or their biggest
 /// confirmed face — and the page has no
-/// business knowing which frame it came out of. The pick is recomputed here per
-/// request, the same way every other page reads the database per request, so a
-/// re-tag in digiKam shows up as soon as `update_db.sh` has run.
+/// business knowing which frame it came out of. The pick comes from the cached
+/// people list (see [`people::Cache`]), which reloads when the database file
+/// changes, so a re-tag in digiKam shows up as soon as `update_db.sh` has run.
 ///
 /// A bare status rather than the 404 page, like the other asset routes: a
 /// client asking for a JPEG has no use for a page of markup.
@@ -724,12 +721,10 @@ pub async fn face(
     AxumPath(name): AxumPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(db) = state.db_path().cloned() else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let people_list = match people::list_people(db).await {
-        Ok(p) => p,
-        Err(e) => {
+    let people_list = match state.people().await {
+        None => return StatusCode::NOT_FOUND.into_response(),
+        Some(Ok(p)) => p,
+        Some(Err(e)) => {
             warn!(error = ?e, "listing people for a face failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
@@ -738,9 +733,9 @@ pub async fn face(
     // no confirmed face anywhere in the archive, and their tiles link no image
     // at all. A request for one is a stale page or a guess.
     let Some(face) = people_list
-        .into_iter()
+        .iter()
         .find(|p| p.name == name)
-        .and_then(|p| p.face)
+        .and_then(|p| p.face.clone())
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -892,13 +887,10 @@ const NOTIFY_MAX_SUBSCRIBERS: usize = 500;
 const NOTIFY_MAX_HANDLE_LEN: usize = 254;
 
 async fn person_entries(state: &AppState) -> Result<Vec<PersonEntry>, Response> {
-    let db = match state.db_path() {
-        Some(p) => p.clone(),
-        None => return Err(people_unavailable_response()),
-    };
-    match people::list_people(db).await {
-        Ok(list) => Ok(list.into_iter().map(person_entry).collect()),
-        Err(e) => {
+    match state.people().await {
+        None => Err(people_unavailable_response()),
+        Some(Ok(list)) => Ok(list.iter().map(person_entry).collect()),
+        Some(Err(e)) => {
             warn!(error = ?e, "listing people for /notify failed");
             Err(StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }

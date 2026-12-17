@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::notify::RateLimiter;
+use crate::people::{self, Person};
 use crate::tags::{self, TagIndex};
 
 #[derive(Clone)]
@@ -19,6 +20,8 @@ struct Inner {
     notify_limiter: RateLimiter,
     /// The `Archive` tag tree, reloaded when the database changes.
     tags: tags::Cache,
+    /// Everyone on /people, reloaded when the database changes.
+    people: people::Cache,
     /// Throttles `/archive?k=` attempts per client address.
     archive_limiter: RateLimiter,
 }
@@ -39,6 +42,7 @@ impl AppState {
             nether_root,
             notify_limiter: RateLimiter::new(),
             tags: tags::Cache::default(),
+            people: people::Cache::default(),
             archive_limiter: RateLimiter::new(),
         }))
     }
@@ -71,6 +75,13 @@ impl AppState {
     /// `tags.rs`. Empty when there is no database.
     pub async fn tag_index(&self) -> Arc<TagIndex> {
         self.0.tags.get(self.0.db_path.as_ref()).await
+    }
+
+    /// Everyone on /people, with their counts and faces. See
+    /// [`people::Cache`]. `None` with no database.
+    pub async fn people(&self) -> Option<anyhow::Result<Arc<Vec<Person>>>> {
+        let db = self.0.db_path.as_ref()?;
+        Some(self.0.people.get(db).await)
     }
 
     pub fn nether_root(&self) -> &PathBuf {
