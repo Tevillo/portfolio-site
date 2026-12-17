@@ -1,80 +1,84 @@
 # Load times
 
-5 runs against https://paulborrego.com, 2026-12-17 16:28 to 2026-12-17 17:18 UTC. Written by `perf/loadtimes.py report --markdown`; the raw runs are `history.jsonl` beside this file.
+## Outliers
 
-Milliseconds. Pages, assets and revalidation are the handler's own work: time to first byte minus the run's network round trip, measured on `/version`, which does no work. Page loads are wall time for the HTML and everything it loads. **feel** is `ok` when the latest value is within 100 ms of handler work, the usual limit for a response to feel instant, and **slow** past it (pages, assets and revalidation; page loads are not judged). **▲** marks a latest value well above the median (more than 1.25× and 20 ms).
+- `/all` (full page): 130 ms, over the 100 ms limit for feeling instant
 
-## Network
+Latest run 2026-12-17 17:22 UTC, version `6b240e56`. 6 runs since 2026-12-17.
 
-The round trip between the runner and the site, from `/version`. It is taken out of every page, asset and revalidation figure below, but full page loads pay it once per connection and request, so when it rises they rise with it while the site itself has not changed.
-
-| check | latest | median | best | worst | trend |
-| --- | ---: | ---: | ---: | ---: | --- |
-| round trip | 39 | 39 | 26 | 59 | `▁▄█▂▄` |
+All times are the server's own work, in milliseconds, with the network between the runner and the site taken out. **feel** is `ok` within 100 ms, the usual limit for a response to feel instant, and **slow** past it. **▲** marks a value well above its usual (over 1.25× and 20 ms above the median).
 
 ## Pages
 
-| check | latest | feel | median | best | worst | trend |
-| --- | ---: | --- | ---: | ---: | ---: | --- |
-| `/` | 15 | ok | 16 | 15 | 326 | `█▁▁▁▁` |
-| `/about` | 3.9 | ok | 7.1 | 3.9 | 323 | `█▁▁▁▁` |
-| `/all` | 81 | ok | 80 | 78 | 81 | `▁▁▁▁▁` |
-| `/nether` | 7.5 | ok | 6.2 | 3.4 | 7.5 | `▁▃█▆█` |
-| `/nether/Buy Guide` | 7.5 | ok | 7.3 | 6.8 | 8.0 | `▁▁▁▃▂` |
-| `/nether/graph` | 14 | ok | 14 | 12 | 14 | `▂▁▁▃▂` |
-| `/notify` | 1.4 | ok | 1.4 | 1.2 | 3.8 | `▁▁▂█▁` |
-| `/people` | 1.4 | ok | 1.6 | 1.2 | 3.4 | `▂▁▄█▁` |
-| `/people/Aden L` | 17 | ok | 17 | 16 | 19 | `▁▁▁▃▁` |
-| `/people/Joel` | 13 | ok | 13 | 13 | 15 | `▁▁▁▃▁` |
-| `/people/Seve` | 41 | ok | 41 | 37 | 42 | `▂▂▂▁▂` |
-| `/portfolio/misc` | 30 | ok | 32 | 29 | 287 | `█▁▁▁▁` |
-| `/portfolio/pastel` | 13 | ok | 15 | 13 | 282 | `█▁▁▁▁` |
-| `/portfolio/wedding` | 14 | ok | 15 | 14 | 281 | `█▁▁▁▁` |
-| `/recent` | 28 | ok | 29 | 24 | 29 | `▁▃▃▃▃` |
-| `/robots.txt` | 0.5 | ok | 0.5 | 0.2 | 1.0 | `▂▃▇▁▃` |
-| `/roll/2023/First-Outing` | 3.4 | ok | 3.4 | 2.9 | 5.4 | `▃▁▂█▂` |
-| `/roll/2025/outgoing/35mm/botanical_and_fun/positive` | 3.7 | ok | 3.6 | 3.3 | 5.0 | `▁▁▆▁▂` |
-| `/roll/2026/zoo-with-fam` | 3.6 | ok | 4.0 | 3.6 | 6.7 | `▁▁▃█▁` |
-| `/share` | 1.4 | ok | 1.4 | 1.2 | 3.6 | `▁▁▄█▁` |
-| `/share/status` | 3.4 | ok | 3.5 | 3.4 | 4.5 | `▁▁▅▃▁` |
-| `/sitemap.xml` | 61 | ok | 63 | 61 | 288 | `█▁▁▁▁` |
-| `/version` | 0.1 | ok | 0.1 | 0.0 | 2.7 | `▁▁▃█▁` |
-| `/work` | 16 | ok | 16 | 10 | 18 | `▁▆▇▆▆` |
-| `/work/eliana-grad` | 36 | ok | 36 | 32 | 39 | `▁▂▂▃▂` |
-
-## Full page loads
-
-| check | latest | median | best | worst | trend |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `/` | 659 | 659 | 550 | 938 | `▅▂▇▁▂` |
-| `/about` | 395 | 464 | 359 | 661 | `█▃▇▁▁` |
-| `/all` | 961 | 953 | 734 | 1334 | `▁▃█▂▃` |
-| `/nether` | 328 | 324 | 252 | 491 | `▁▃█▂▃` |
-| `/people` | 648 | 648 | 462 | 939 | `▁▄█▂▄` |
-| `/people/Aden L` | 799 | 799 | 579 | 1153 | `▁▄█▂▄` |
-| `/portfolio/misc` | 757 | 757 | 637 | 1134 | `▄▂█▁▂` |
-| `/recent` | 811 | 811 | 601 | 1192 | `▁▃█▂▃` |
-| `/roll/2023/First-Outing` | 813 | 813 | 570 | 1164 | `▁▄█▂▄` |
-| `/work` | 444 | 444 | 314 | 699 | `▁▃█▂▃` |
-
-## Assets, by kind
+The HTML alone.
 
 | check | latest | feel | median | best | worst | trend |
 | --- | ---: | --- | ---: | ---: | ---: | --- |
-| `face` | 0.9 | ok | 0.9 | 0.7 | 3.3 | `▁▁▄█▁` |
-| `image` | 1.8 | ok | 1.8 | 1.4 | 3.8 | `▁▁▃█▂` |
-| `preview` | 1.1 | ok | 1.1 | 0.9 | 1.9 | `▃▁█▆▂` |
-| `static` | 1.3 | ok | 1.3 | 1.2 | 3.7 | `▁▁▄█▁` |
-| `thumb` | 0.9 | ok | 0.9 | 0.6 | 3.2 | `▁▁▅█▁` |
+| `/` | 16 | ok | 16 | 15 | 326 | `█▁▁▁▁▁` |
+| `/about` | 3.6 | ok | 6.5 | 3.6 | 323 | `█▁▁▁▁▁` |
+| `/all` | 81 | ok | 80 | 78 | 81 | `▁▁▁▁▁▁` |
+| `/nether` | 17 | ok | 6.7 | 3.4 | 17 | `▁▁▃▂▃█` |
+| `/nether/Buy Guide` | 7.5 | ok | 7.4 | 6.8 | 8.0 | `▁▁▁▃▂▂` |
+| `/nether/graph` | 14 | ok | 14 | 12 | 14 | `▂▁▁▃▂▂` |
+| `/notify` | 1.8 | ok | 1.6 | 1.2 | 3.8 | `▁▁▂█▁▂` |
+| `/people` | 1.7 | ok | 1.7 | 1.2 | 3.4 | `▂▁▄█▁▂` |
+| `/people/Aden L` | 17 | ok | 17 | 16 | 19 | `▁▁▁▃▁▁` |
+| `/people/Joel` | 14 | ok | 13 | 13 | 15 | `▁▁▁▃▁▁` |
+| `/people/Seve` | 50 | ok | 42 | 37 | 50 | `▂▂▂▁▂▅` |
+| `/portfolio/misc` | 31 | ok | 31 | 29 | 287 | `█▁▁▁▁▁` |
+| `/portfolio/pastel` | 14 | ok | 14 | 13 | 282 | `█▁▁▁▁▁` |
+| `/portfolio/wedding` | 15 | ok | 15 | 14 | 281 | `█▁▁▁▁▁` |
+| `/recent` | 29 | ok | 29 | 24 | 29 | `▁▃▃▃▃▃` |
+| `/robots.txt` | 0.0 | ok | 0.5 | 0.0 | 1.0 | `▄▅█▂▅▁` |
+| `/roll/2023/First-Outing` | 4.0 | ok | 3.5 | 2.9 | 5.4 | `▃▁▂█▂▄` |
+| `/roll/2025/outgoing/35mm/botanical_and_fun/positive` | 4.2 | ok | 3.7 | 3.3 | 5.0 | `▁▁▆▁▂▃` |
+| `/roll/2026/zoo-with-fam` | 4.3 | ok | 4.2 | 3.6 | 6.7 | `▁▁▃█▁▂` |
+| `/share` | 1.6 | ok | 1.5 | 1.2 | 3.6 | `▁▁▄█▁▂` |
+| `/share/status` | 3.6 | ok | 3.6 | 3.4 | 4.5 | `▁▁▅▃▁▁` |
+| `/sitemap.xml` | 65 | ok | 64 | 61 | 288 | `█▁▁▁▁▁` |
+| `/version` | 8.1 | ok | 0.5 | 0.0 | 8.1 | `▁▁▁▃▁█` |
+| `/work` | 16 | ok | 16 | 10 | 18 | `▁▆▇▆▆▆` |
+| `/work/eliana-grad` | 35 | ok | 36 | 32 | 39 | `▁▂▂▃▂▂` |
 
-## Revalidation (304), by kind
+## Full pages
+
+The HTML and every file a browser loads with it, 6 at a time.
 
 | check | latest | feel | median | best | worst | trend |
 | --- | ---: | --- | ---: | ---: | ---: | --- |
-| `face` | 0.5 | ok | 0.8 | 0.5 | 2.9 | `▁▁▄█▁` |
-| `image` | 0.4 | ok | 0.6 | 0.4 | 1.2 | `▃▁▅▇▁` |
-| `preview` | 0.8 | ok | 0.8 | 0.5 | 1.8 | `▂▁▆█▃` |
-| `thumb` | 0.6 | ok | 0.7 | 0.5 | 3.0 | `▁▁▄█▁` |
+| `/` | 64 | ok | 64 | 64 | 64 | `     ▁` |
+| `/about` | 54 | ok | 54 | 54 | 54 | `     ▁` |
+| `/all` | 130 | **slow** | 130 | 130 | 130 | `     ▁` |
+| `/nether` | 64 | ok | 64 | 64 | 64 | `     ▁` |
+| `/people` | 53 | ok | 53 | 53 | 53 | `     ▁` |
+| `/people/Aden L` | 59 | ok | 59 | 59 | 59 | `     ▁` |
+| `/portfolio/misc` | 73 | ok | 73 | 73 | 73 | `     ▁` |
+| `/recent` | 80 | ok | 80 | 80 | 80 | `     ▁` |
+| `/roll/2023/First-Outing` | 52 | ok | 52 | 52 | 52 | `     ▁` |
+| `/work` | 57 | ok | 57 | 57 | 57 | `     ▁` |
+
+## Images, by kind
+
+A first fetch of each kind, median of the sampled files.
+
+| check | latest | feel | median | best | worst | trend |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| `face` | 1.3 | ok | 1.1 | 0.7 | 3.3 | `▁▁▄█▁▂` |
+| `image` | 1.9 | ok | 1.8 | 1.4 | 3.8 | `▁▁▃█▂▂` |
+| `preview` | 1.9 | ok | 1.3 | 0.9 | 1.9 | `▂▁█▆▂█` |
+| `static` | 11 | ok | 1.8 | 1.2 | 11 | `▁▁▁▃▁█` |
+| `thumb` | 1.2 | ok | 1.1 | 0.6 | 3.2 | `▁▁▅█▁▂` |
+
+## Revalidation, by kind
+
+A repeat fetch of a file the browser already has. Should be a quick 304.
+
+| check | latest | feel | median | best | worst | trend |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| `face` | 1.0 | ok | 0.9 | 0.5 | 2.9 | `▁▁▄█▁▂` |
+| `image` | 4.5 | ok | 0.8 | 0.4 | 4.5 | `▁▁▂▂▁█` |
+| `preview` | 0.9 | ok | 0.9 | 0.5 | 1.8 | `▂▁▆█▃▃` |
+| `thumb` | 0.9 | ok | 0.8 | 0.5 | 3.0 | `▁▁▄█▁▂` |
 
 ## Deploys seen
 
