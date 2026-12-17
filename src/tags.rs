@@ -191,7 +191,9 @@ pub fn load_blocking(db_path: &Path) -> Result<TagIndex> {
                  = rtrim(s.name, replace(s.name, '.', '')) COLLATE NOCASE
         JOIN Albums a ON a.id = i.album
         LEFT JOIN ImageInformation ii ON ii.imageid = i.id
-        "
+        WHERE {served}
+        ",
+        served = crate::people::served_collection_filter!(),
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([ARCHIVE_TAG], |row| {

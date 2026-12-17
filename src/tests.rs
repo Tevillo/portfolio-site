@@ -155,7 +155,9 @@ fn people_fixture(people: &[TestPerson]) -> Fixture {
         "
         CREATE TABLE Tags (id INTEGER PRIMARY KEY, pid INTEGER, name TEXT, icon INTEGER);
         CREATE TABLE TagProperties (tagid INTEGER, property TEXT, value TEXT);
-        CREATE TABLE Albums (id INTEGER PRIMARY KEY, relativePath TEXT);
+        CREATE TABLE Albums (id INTEGER PRIMARY KEY, relativePath TEXT, albumRoot INTEGER DEFAULT 2);
+        CREATE TABLE AlbumRoots (id INTEGER PRIMARY KEY, label TEXT, identifier TEXT);
+        INSERT INTO AlbumRoots VALUES (2, 'photos', 'networkshareid:?mountpath=/mnt/server/photos&fileuuid=x');
         CREATE TABLE Images (id INTEGER PRIMARY KEY, album INTEGER, name TEXT, status INTEGER);
         CREATE TABLE ImageTags (tagid INTEGER, imageid INTEGER);
         CREATE TABLE ImageTagProperties (imageid INTEGER, tagid INTEGER, property TEXT, value TEXT);
@@ -513,6 +515,67 @@ async fn a_database_change_reaches_the_cached_people_list() {
     assert_eq!(get(&f.router, "/face/Bram").await.status(), StatusCode::OK);
 }
 
+/// Ada, with one photograph in the served collection and a copy of a print
+/// tagged with her in a second collection, the way digiKam keeps a desktop
+/// `~/Pictures` folder. The print's path means nothing under `photos/`.
+fn two_collection_fixture() -> Fixture {
+    let f = people_fixture(&[TestPerson {
+        name: "Ada",
+        faces: &[("ada.jpg", 100, 100, 120, 120)],
+        plain: &[],
+        icon: None,
+    }]);
+    let conn = rusqlite::Connection::open(f.photos.join("digikam4.db")).unwrap();
+    conn.execute_batch(
+        "
+        INSERT INTO AlbumRoots VALUES (1, 'Pictures', 'volumeid:?uuid=abc&fileuuid=def');
+        INSERT INTO Albums (id, relativePath, albumRoot) VALUES (9, '/Prints', 1);
+        INSERT INTO Images (id, album, name, status) VALUES (900, 9, 'print.jpg', 1);
+        INSERT INTO ImageTags (tagid, imageid) VALUES (2, 900);
+        INSERT INTO ImageTagProperties (imageid, tagid, property, value)
+            VALUES (900, 2, 'tagRegion', '<rect x=\"0\" y=\"0\" width=\"999\" height=\"999\"/>');
+        ",
+    )
+    .unwrap();
+    f
+}
+
+/// A photograph in another digiKam collection is not published: not on the
+/// person's page, and not their face, even though its face is the biggest.
+#[tokio::test]
+async fn a_photo_in_another_collection_is_not_published() {
+    let f = two_collection_fixture();
+    let html = body_string(get(&f.router, "/people/Ada").await).await;
+    assert!(html.contains("ada.jpg"), "Ada's own photo is missing: {html}");
+    assert!(!html.contains("Prints"), "the other collection's print was published: {html}");
+    // The 999px face would win the biggest-face pick if it were let through,
+    // and its crop would fail: the file is not under photos/.
+    assert_eq!(get(&f.router, "/face/Ada").await.status(), StatusCode::OK);
+}
+
+/// With no collection mounted at the expected path, every collection is let
+/// through rather than none, so remounting the share does not empty the site.
+#[tokio::test]
+async fn no_matching_collection_lets_every_collection_through() {
+    let f = two_collection_fixture();
+    let conn = rusqlite::Connection::open(f.photos.join("digikam4.db")).unwrap();
+    conn.execute("DELETE FROM AlbumRoots WHERE id = 2", []).unwrap();
+    drop(conn);
+    let html = body_string(get(&f.router, "/people/Ada").await).await;
+    assert!(html.contains("ada.jpg"), "the site emptied: {html}");
+    assert!(html.contains("Prints"), "the fallback did not let the print through");
+}
+
+/// The mount path is written twice, once as a literal inside the SQL macro
+/// (because `concat!` needs literals) and once as the const the startup check
+/// uses. This keeps the two from drifting.
+#[test]
+fn served_collection_mount_matches_the_filter() {
+    let filter = people::served_collection_filter!();
+    let needle = format!("'mountpath={}&'", people::SERVED_COLLECTION_MOUNT);
+    assert!(filter.contains(&needle), "{filter}");
+}
+
 /// `/face/:name` renders a square crop, and answers a person with no face
 /// with a bare 404 — an asset route, so no page of markup.
 #[tokio::test]
@@ -706,7 +769,9 @@ fn write_portfolio_db(path: &Path, sections: &[(&str, &[Photo])]) {
     conn.execute_batch(
         "
         CREATE TABLE Tags (id INTEGER PRIMARY KEY, pid INTEGER, name TEXT);
-        CREATE TABLE Albums (id INTEGER PRIMARY KEY, relativePath TEXT);
+        CREATE TABLE Albums (id INTEGER PRIMARY KEY, relativePath TEXT, albumRoot INTEGER DEFAULT 2);
+        CREATE TABLE AlbumRoots (id INTEGER PRIMARY KEY, label TEXT, identifier TEXT);
+        INSERT INTO AlbumRoots VALUES (2, 'photos', 'networkshareid:?mountpath=/mnt/server/photos&fileuuid=x');
         CREATE TABLE Images (id INTEGER PRIMARY KEY, album INTEGER, name TEXT, status INTEGER);
         CREATE TABLE ImageTags (tagid INTEGER, imageid INTEGER);
         CREATE TABLE ImageInformation (imageid INTEGER PRIMARY KEY, rating INTEGER);
@@ -2244,7 +2309,9 @@ fn write_thumbnail_db(path: &Path, tagged: &[(&str, &str)]) {
     conn.execute_batch(
         "
         CREATE TABLE Tags (id INTEGER PRIMARY KEY, pid INTEGER, name TEXT);
-        CREATE TABLE Albums (id INTEGER PRIMARY KEY, relativePath TEXT);
+        CREATE TABLE Albums (id INTEGER PRIMARY KEY, relativePath TEXT, albumRoot INTEGER DEFAULT 2);
+        CREATE TABLE AlbumRoots (id INTEGER PRIMARY KEY, label TEXT, identifier TEXT);
+        INSERT INTO AlbumRoots VALUES (2, 'photos', 'networkshareid:?mountpath=/mnt/server/photos&fileuuid=x');
         CREATE TABLE Images (id INTEGER PRIMARY KEY, album INTEGER, name TEXT, status INTEGER);
         CREATE TABLE ImageTags (tagid INTEGER, imageid INTEGER);
         CREATE TABLE ImageInformation (imageid INTEGER PRIMARY KEY, rating INTEGER);
@@ -3762,3 +3829,4 @@ fn sql_and_rust_agree_on_what_is_withheld() {
     assert!(index.hidden("2026/roll/secret.jpg"));
     assert!(!index.withheld("2026/roll/hidden-name.jpg"));
 }
+

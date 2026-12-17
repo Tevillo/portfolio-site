@@ -186,9 +186,56 @@ macro_rules! outside_negatives_filter {
         "
     };
 }
+/// Only albums in the digiKam collection this site serves.
+///
+/// digiKam can hold several collections ("album roots") in one database, and an
+/// album's `relativePath` is relative to its own collection. A second collection
+/// (a local Pictures folder, say) has paths that mean nothing under the photos
+/// root, and without this a photograph there was joined onto `photos/` and
+/// published as a broken link. That happened: copies of eleven tagged prints in
+/// `~/Pictures/Prints/` showed as 404s on people pages.
+///
+/// The served collection is the one digiKam records as mounted at
+/// [`SERVED_COLLECTION_MOUNT`]. Matched on the `mountpath=` key of the root's
+/// `identifier`, followed by `&` or the end of the string, so
+/// `/mnt/server/photos-old` is not a match. The trailing `&` is appended to the
+/// identifier so both cases are one `instr`.
+///
+/// **If no collection matches, every collection is allowed**, which is the
+/// behaviour before this filter existed. Remounting the share somewhere else on
+/// the desktop should not empty the site. It should leave it as it was and say
+/// so: [`check_served_collection`] warns at startup when that happens.
+///
+/// Neither subquery depends on the row, so SQLite runs each once per statement
+/// rather than once per photograph. Measured against the real database, the
+/// whole guard costs nothing on the per-request queries (a person page, the
+/// portfolio sections) and ~50 ms on the person count, which is cached.
+macro_rules! served_collection_filter {
+    () => {
+        "(a.albumRoot IN (
+             SELECT id FROM AlbumRoots
+             WHERE instr(identifier || '&', 'mountpath=/mnt/server/photos&') > 0
+         ) OR NOT EXISTS (
+             SELECT 1 FROM AlbumRoots
+             WHERE instr(identifier || '&', 'mountpath=/mnt/server/photos&') > 0
+         ))"
+    };
+}
+pub(crate) use served_collection_filter;
+
+/// Where the desktop's digiKam mounts the photos share, as written in
+/// [`served_collection_filter`]. Kept in step with that literal by
+/// `served_collection_mount_matches_the_filter` in the tests.
+pub(crate) const SERVED_COLLECTION_MOUNT: &str = "/mnt/server/photos";
+
+macro_rules! served_place_filter {
+    () => {
+        concat!(served_collection_filter!(), " AND ", outside_negatives_filter!())
+    };
+}
 macro_rules! published_place_filter {
     () => {
-        concat!(crate::tags::withheld_filter!(), " AND ", outside_negatives_filter!())
+        concat!(crate::tags::withheld_filter!(), " AND ", served_place_filter!())
     };
 }
 pub(crate) const PUBLISHED_PLACE_FILTER: &str = published_place_filter!();
@@ -221,7 +268,33 @@ pub(crate) const VISIBLE_IMAGE_FILTER: &str =
 /// A frame cropped for the card is tagged `Archive/hidden` precisely so it
 /// stays out of the job's gallery — see `handlers::is_hidden_work_cover`.
 pub(crate) const COVER_IMAGE_FILTER: &str =
-    concat!(jpeg_name_filter!(), " AND ", outside_negatives_filter!());
+    concat!(jpeg_name_filter!(), " AND ", served_place_filter!());
+
+/// Warn when no digiKam collection is mounted at [`SERVED_COLLECTION_MOUNT`].
+///
+/// The query filters then let every collection through (see
+/// [`served_collection_filter`]), so the site keeps working, but a second
+/// collection's photographs would come back as broken links. This is the only
+/// place that would show it.
+pub fn check_served_collection(db_path: &Path) {
+    let found = open_readonly(db_path).and_then(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM AlbumRoots WHERE instr(identifier || '&', ?1) > 0",
+            [format!("mountpath={SERVED_COLLECTION_MOUNT}&")],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(Into::into)
+    });
+    match found {
+        Ok(0) => tracing::warn!(
+            mount = SERVED_COLLECTION_MOUNT,
+            "no digiKam collection is mounted at the expected path; \
+             photos from every collection will be published",
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = ?e, "checking the digiKam collection failed"),
+    }
+}
 
 fn list_people_blocking(db_path: &Path) -> Result<Vec<Person>> {
     let conn = open_readonly(db_path)?;

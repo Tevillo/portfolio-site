@@ -289,7 +289,9 @@ fn list_ratings_blocking(db_path: &Path, job: &str) -> Result<HashMap<String, i6
         LEFT JOIN ImageInformation ii ON ii.imageid = i.id
         WHERE i.status = 1
           AND (a.relativePath = ?1 OR a.relativePath LIKE ?2 ESCAPE '\\')
-        "
+          AND {served}
+        ",
+        served = crate::people::served_collection_filter!(),
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params![album, format!("{escaped}/%")], |row| {

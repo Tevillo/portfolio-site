@@ -155,6 +155,10 @@ async fn serve() -> Result<()> {
         "roots",
     );
 
+    if let Some(db) = &db_path {
+        people::check_served_collection(db);
+    }
+
     let state = AppState::new(photos_root, cache_root, data_root, db_path, nether_root);
 
     let app = build_router(state, static_dir)
